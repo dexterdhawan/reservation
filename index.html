@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Reserve a restaurant table with TableTime." />
+    <title>TableTime | Restaurant Reservations</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#home" aria-label="TableTime home">Table<span>Time</span></a>
+      <nav aria-label="Main navigation">
+        <a href="#reserve">Reserve</a>
+        <a href="#reservations" id="bookingsNav">My bookings</a>
+        <a href="#account" id="accountNav">Sign in</a>
+        <button id="logoutButton" class="nav-button" type="button" hidden>Log out</button>
+      </nav>
+    </header>
+
+    <main id="home">
+      <section class="hero">
+        <p class="eyebrow">Simple dining, thoughtfully planned</p>
+        <h1>Your table is<br /><em>waiting.</em></h1>
+        <p class="hero-copy">Create an account to request a table and keep your reservations together.</p>
+        <a class="button light" href="#reserve">Make a reservation</a>
+      </section>
+
+      <div id="setupNotice" class="setup-notice" hidden>
+        <strong>One-time setup needed.</strong> Add your Supabase Project URL and public anon key in <code>config.js</code>, then run <code>supabase-setup.sql</code> in the Supabase SQL Editor. Follow the README for the steps.
+      </div>
+      <div id="appMessage" class="app-message" role="status" aria-live="polite" hidden></div>
+
+      <section class="content account-section" id="account">
+        <div class="section-heading">
+          <p class="eyebrow">Your TableTime account</p>
+          <h2 id="accountHeading">Sign in or create an account</h2>
+          <p id="accountIntro">Sign in to save reservations to your account. New here? Create an account using your name, email and password.</p>
+        </div>
+
+        <div id="signedOutPanel" class="account-grid">
+          <form id="loginForm" class="panel auth-form">
+            <h3>Welcome back</h3>
+            <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
+            <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
+            <button class="button" type="submit">Sign in</button>
+          </form>
+          <form id="signupForm" class="panel auth-form">
+            <h3>Create account</h3>
+            <label>Full name<input name="fullName" type="text" autocomplete="name" maxlength="100" required /></label>
+            <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
+            <label>Password <span>(at least 8 characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" required /></label>
+            <button class="button" type="submit">Create account</button>
+          </form>
+        </div>
+
+        <div id="signedInPanel" class="panel signed-in-panel" hidden>
+          <div><p class="eyebrow">Signed in as</p><h3 id="signedInName"></h3><p id="signedInEmail" class="muted"></p></div>
+          <span id="roleBadge" class="role-badge">Customer</span>
+        </div>
+      </section>
+
+      <section class="content" id="reserve">
+        <div class="section-heading">
+          <p class="eyebrow">Online reservation</p>
+          <h2>Find a table</h2>
+          <p>Choose a date, time and party size. Sign in first so your request is saved to your account.</p>
+        </div>
+        <form id="reservationForm" class="reservation-card" hidden>
+          <div class="form-grid">
+            <label>Full name<input id="customerName" name="customerName" type="text" maxlength="100" required /></label>
+            <label>Phone number<input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="e.g. 98765 43210" required /></label>
+            <label>Date<input id="date" name="date" type="date" required /></label>
+            <label>Time<select id="time" name="time" required><option value="">Select a time</option><option>12:00 PM</option><option>1:00 PM</option><option>2:00 PM</option><option>6:30 PM</option><option>7:30 PM</option><option>8:30 PM</option><option>9:30 PM</option></select></label>
+            <label>Guests<select id="guests" name="guests" required><option value="">Number of guests</option><option value="1">1 guest</option><option value="2">2 guests</option><option value="3">3 guests</option><option value="4">4 guests</option><option value="5">5 guests</option><option value="6">6 guests</option><option value="7">7+ guests</option></select></label>
+            <label>Seating preference<select id="preference" name="preference"><option>Any available table</option><option>Indoor seating</option><option>Outdoor seating</option><option>Window table</option></select></label>
+          </div>
+          <label>Special request <span>(optional)</span><textarea id="request" name="request" rows="3" maxlength="500" placeholder="Birthday celebration, wheelchair access, etc."></textarea></label>
+          <button class="button" type="submit">Request reservation</button>
+          <p class="form-note">Your request will be stored with your account. A restaurant team member must confirm availability.</p>
+        </form>
+        <div id="signinPrompt" class="empty-state">Please sign in or create an account before requesting a reservation.</div>
+      </section>
+
+      <section class="content bookings" id="reservations">
+        <div class="section-heading row"><div><p class="eyebrow" id="bookingsEyebrow">Reservation history</p><h2 id="bookingsHeading">My bookings</h2></div><button id="refreshBookings" class="text-button" type="button" hidden>Refresh list</button></div>
+        <div id="emptyState" class="empty-state">Sign in to view your reservations.</div>
+        <div id="bookingList" class="booking-list" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <div id="successModal" class="modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="successTitle">
+      <div class="modal-card"><div class="success-icon">✓</div><p class="eyebrow">Request received</p><h2 id="successTitle">Thank you</h2><p id="confirmationText"></p><button id="closeModal" class="button" type="button">Done</button></div>
+    </div>
+
+    <footer>TableTime Restaurant Reservation System · ICWD Project</footer>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
