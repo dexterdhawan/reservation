@@ -1,9 +1,6 @@
 import express from 'express';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import { normalizeSupabaseUrl } from './lib/bookingLogic.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,27 +13,13 @@ const publicFiles = new Set([
   '/index.html',
   '/styles.css',
   '/app.js',
-  '/lib/bookingLogic.js'
+  '/lib/bookingLogic.js',
+  '/lib/menuData.js',
+  '/lib/firebase.js',
+  '/firebase-applet-config.json'
 ]);
 
-function readStaticConfig() {
-  try {
-    const raw = fs.readFileSync(path.join(__dirname, 'config.js'), 'utf-8');
-    const urlMatch = raw.match(/supabaseUrl\s*:\s*['"]([^'"]*)['"]/);
-    const keyMatch = raw.match(/supabaseAnonKey\s*:\s*['"]([^'"]*)['"]/);
-    return {
-      supabaseUrl: normalizeSupabaseUrl(urlMatch ? urlMatch[1] : ''),
-      supabaseAnonKey: keyMatch ? keyMatch[1] : ''
-    };
-  } catch {
-    return { supabaseUrl: '', supabaseAnonKey: '' };
-  }
-}
-
 app.get('/config.js', (_req, res) => {
-  const staticCfg = readStaticConfig();
-  const supabaseUrl = normalizeSupabaseUrl(process.env.SUPABASE_URL || staticCfg.supabaseUrl || '');
-  const supabaseAnonKey = (process.env.SUPABASE_ANON_KEY || staticCfg.supabaseAnonKey || '').trim();
   const googleMapsApiKey = (
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
     process.env.GOOGLE_MAPS_API_KEY ||
@@ -46,11 +29,7 @@ app.get('/config.js', (_req, res) => {
   res.type('application/javascript');
   res.setHeader('Cache-Control', 'no-store');
   res.send(
-    `window.TABLETIME_CONFIG = ${JSON.stringify({
-      supabaseUrl,
-      supabaseAnonKey,
-      googleMapsApiKey
-    })};\n`
+    `window.TABLETIME_CONFIG = ${JSON.stringify({ googleMapsApiKey })};\n`
   );
 });
 

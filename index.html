@@ -24,6 +24,7 @@
       </a>
       <nav aria-label="Main navigation">
         <a href="#reserve" data-nav="home">Reserve</a>
+        <a href="#menu" data-nav="menu">Menu</a>
         <a href="#reservations" data-nav="bookings">My bookings</a>
         <a href="#bulk-booking" data-nav="bulk-booking">Bulk / Full Hotel</a>
         <a href="#about" data-nav="about">About us</a>
@@ -34,7 +35,14 @@
 
     <main>
       <div id="setupNotice" class="setup-notice" hidden>
-        <strong>Local Preview Mode:</strong> Supabase is not connected in this environment, so accounts, reservations, and bulk enquiries are saved locally in this browser. Add your public Supabase URL and anon key in <code>config.js</code> or environment variables (<code>SUPABASE_URL</code>, <code>SUPABASE_ANON_KEY</code>) to sync with your database.
+        <strong>Firebase not connected:</strong> Running in local preview mode. Ensure <code>firebase-applet-config.json</code> is present to sync with Firebase.
+      </div>
+      <div id="verifyBanner" class="verify-banner" role="status" hidden>
+        <span>Please verify your email address before making reservations. Check your inbox for the verification link, or sign in with Google.</span>
+        <div class="verify-actions">
+          <button id="resendVerifyBtn" class="button secondary small" type="button">Resend verification</button>
+          <button id="refreshVerifyBtn" class="button small" type="button">I verified — refresh</button>
+        </div>
       </div>
       <div id="appMessage" class="app-message" role="status" aria-live="polite" hidden></div>
 
@@ -64,28 +72,32 @@
             <p id="accountIntro">Sign in to reserve a table, save your Token No. and ₹200 advance receipts, and manage bookings in one place.</p>
           </div>
 
-          <div id="demoQuickLogin" class="demo-bar" hidden>
-            <span>Quick preview access (local mode):</span>
-            <div class="demo-actions">
-              <button id="demoCustomerBtn" class="button secondary small" type="button">Try Customer Demo</button>
-              <button id="demoAdminBtn" class="button secondary small" type="button">Try Admin View</button>
+          <div id="signedOutPanel" class="auth-stack">
+            <div class="panel google-auth-card">
+              <div>
+                <h3>Quick Sign-In with Google</h3>
+                <p class="muted">Fastest way to reserve a table, receive your Token No., and sync your bookings across devices.</p>
+              </div>
+              <button id="googleSignInBtn" class="button google-btn" type="button">Continue with Google</button>
             </div>
-          </div>
 
-          <div id="signedOutPanel" class="account-grid">
-            <form id="loginForm" class="panel auth-form">
-              <h3>Welcome back</h3>
-              <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
-              <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
-              <button class="button" type="submit">Sign in</button>
-            </form>
-            <form id="signupForm" class="panel auth-form">
-              <h3>Create account</h3>
-              <label>Full name<input name="fullName" type="text" autocomplete="name" maxlength="100" required /></label>
-              <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
-              <label><span>Password <em>(at least 8 characters)</em></span><input name="password" type="password" autocomplete="new-password" minlength="8" required /></label>
-              <button class="button" type="submit">Create account</button>
-            </form>
+            <div class="auth-divider" aria-hidden="true"><span>or sign in with email &amp; password</span></div>
+
+            <div class="account-grid">
+              <form id="loginForm" class="panel auth-form">
+                <h3>Welcome back</h3>
+                <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
+                <label>Password<input name="password" type="password" autocomplete="current-password" minlength="6" required /></label>
+                <button class="button" type="submit">Sign in</button>
+              </form>
+              <form id="signupForm" class="panel auth-form">
+                <h3>Create account</h3>
+                <label>Full name<input name="fullName" type="text" autocomplete="name" maxlength="100" required /></label>
+                <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
+                <label><span>Password <em>(at least 6 characters)</em></span><input name="password" type="password" autocomplete="new-password" minlength="6" required /></label>
+                <button class="button" type="submit">Create account</button>
+              </form>
+            </div>
           </div>
 
           <div id="signedInPanel" class="panel signed-in-panel" hidden>
@@ -226,8 +238,42 @@
               <p class="muted"><strong>Hours:</strong> Monday–Sunday, 8:00 AM – 8:30 PM · <strong>Phone:</strong> <a href="tel:+919816329929">+91 98163 29929</a></p>
             </div>
             <div class="teaser-actions">
-              <a class="button" href="#about">About us &amp; map</a>
+              <a class="button" href="#menu">Explore menu</a>
+              <a class="button secondary" href="#about">About us &amp; map</a>
               <a class="button secondary" href="#bulk-booking">Bulk orders / Full hotel</a>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- MENU VIEW -->
+      <div id="view-menu" data-view="menu" hidden>
+        <section class="page-hero">
+          <div class="content">
+            <p class="eyebrow">Fresh &amp; pure vegetarian · Baijnath, HP</p>
+            <h1>Our Himachali &amp; Sweets Menu</h1>
+            <p class="hero-copy">A curated selection of 18 freshly prepared Kangra Valley specialties, mountain snacks, traditional mithai, and hot drinks served daily at Choudhary Sweet's &amp; Fast Food.</p>
+          </div>
+        </section>
+
+        <section class="content">
+          <div class="menu-toolbar">
+            <div id="menuFilters" class="mode-tabs" role="tablist" aria-label="Menu categories"></div>
+            <p id="menuCount" class="menu-count muted" aria-live="polite"></p>
+          </div>
+
+          <div id="menuGrid" class="menu-sections" aria-live="polite"></div>
+
+          <p class="menu-note">Indicative dine-in &amp; takeaway prices in INR. All dishes are 100% pure vegetarian and prepared fresh daily from 8:00 AM to 8:30 PM. Seasonal availability may vary.</p>
+
+          <div class="panel menu-cta-bar">
+            <div>
+              <h3>Ready to dine or ordering for a group?</h3>
+              <p class="muted">Lock a table with ₹200 advance (adjusted in your bill) or request custom bulk sweets boxes.</p>
+            </div>
+            <div class="teaser-actions">
+              <a class="button" href="#reserve">Reserve a table</a>
+              <a class="button secondary" href="#bulk-booking">Bulk order enquiry</a>
             </div>
           </div>
         </section>
@@ -477,7 +523,7 @@
             <h2>5. Browser Storage &amp; Third-Party Services</h2>
             <p>When running in local preview mode, bookings and demo sessions are stored in your browser's <code>localStorage</code> so you can return to them across page reloads. When connected to external services, the app relies on:</p>
             <ul>
-              <li><strong>Supabase</strong> for account authentication and database storage with Row Level Security.</li>
+              <li><strong>Firebase Authentication &amp; Cloud Firestore</strong> for account sign-in and secure database storage protected by Firestore Security Rules.</li>
               <li><strong>Google Maps Platform</strong> to display the restaurant map and directions. Google's collection and use of data are governed by the <a href="https://policies.google.com/privacy?utm_campaign=gmp_mcp_codeassist_v1_aistudio" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.</li>
             </ul>
 
@@ -520,6 +566,7 @@
           <h3>Explore</h3>
           <ul>
             <li><a href="#home">Home</a></li>
+            <li><a href="#menu">Our Menu</a></li>
             <li><a href="#reserve">Reserve a Table</a></li>
             <li><a href="#reservations">My Bookings &amp; Token Lookup</a></li>
             <li><a href="#bulk-booking">Bulk Orders / Full Hotel</a></li>
@@ -563,7 +610,6 @@
       </div>
     </footer>
 
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="config.js"></script>
     <script type="module" src="app.js"></script>
   </body>

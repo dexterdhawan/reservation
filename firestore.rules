@@ -1,0 +1,293 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything unless explicitly allowed below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Reusable Security Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'vivekdhawan063@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidDateStr(value) {
+      return value is string && value.size() == 10 && value.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidToken(value) {
+      return value is string && value.size() >= 4 && value.size() <= 24 && value.matches('^[A-Z0-9\\-]+$');
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidUserProfile(data) {
+      return data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.role in ['customer', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReservation(data) {
+      return data.userId is string && isValidId(data.userId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.contactPhone is string && data.contactPhone.size() >= 6 && data.contactPhone.size() <= 30
+        && isValidDateStr(data.reservationDate)
+        && data.reservationTime is string && data.reservationTime.size() >= 4 && data.reservationTime.size() <= 20
+        && data.durationMinutes in [60, 90, 120]
+        && data.timeRange is string && data.timeRange.size() >= 5 && data.timeRange.size() <= 40
+        && data.tableNumber is string && data.tableNumber.size() >= 2 && data.tableNumber.size() <= 16 && data.tableNumber.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidToken(data.tokenNo)
+        && data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 7
+        && data.seatingPreference in ['Any available table', 'Indoor seating', 'Outdoor seating', 'Window table']
+        && data.specialRequest is string && data.specialRequest.size() <= 500
+        && data.advanceAmount == 200
+        && data.paymentStatus in ['paid', 'pending', 'refunded']
+        && data.paymentMethod in ['UPI', 'Card', 'NetBanking']
+        && data.paymentReference is string && data.paymentReference.size() >= 4 && data.paymentReference.size() <= 64
+        && data.paidAt is timestamp
+        && data.status in ['pending', 'confirmed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTokenLookup(data) {
+      return data.reservationId is string && isValidId(data.reservationId)
+        && data.userId is string && isValidId(data.userId)
+        && isValidToken(data.tokenNo)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && isValidDateStr(data.reservationDate)
+        && data.timeRange is string && data.timeRange.size() >= 5 && data.timeRange.size() <= 40
+        && data.tableNumber is string && data.tableNumber.size() >= 2 && data.tableNumber.size() <= 16 && data.tableNumber.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.guestCount is number && data.guestCount >= 1 && data.guestCount <= 7
+        && data.seatingPreference is string && data.seatingPreference.size() >= 1 && data.seatingPreference.size() <= 40
+        && data.advanceAmount == 200
+        && data.paymentStatus in ['paid', 'pending', 'refunded']
+        && data.status in ['pending', 'confirmed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBulkBooking(data) {
+      return data.userId is string && isValidId(data.userId)
+        && isValidToken(data.enquiryToken)
+        && data.bookingType in ['bulk_order', 'full_hotel']
+        && data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 100
+        && data.contactPhone is string && data.contactPhone.size() >= 6 && data.contactPhone.size() <= 30
+        && data.contactEmail is string && data.contactEmail.size() <= 200
+        && isValidDateStr(data.eventDate)
+        && data.eventTimeRange is string && data.eventTimeRange.size() >= 5 && data.eventTimeRange.size() <= 50
+        && data.packageId in ['sweets_classic', 'sweets_premium', 'chaat_snacks', 'full_dining']
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 1000
+        && data.estimatedTotal is number && data.estimatedTotal >= 1
+        && data.suggestedAdvance is number && data.suggestedAdvance >= 1
+        && data.notes is string && data.notes.size() <= 900
+        && data.status in ['pending', 'reviewed', 'confirmed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Read-Only Connection Probe ----------
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // ---------- Admin Registry (Console-managed only) ----------
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // ---------- User Profiles (PII isolated) ----------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().keys().hasAll(['fullName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['fullName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && incoming().role == 'customer'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt'])) ||
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------- Table Reservations (PII + ₹200 Advance) ----------
+    match /reservations/{reservationId} {
+      allow get: if isValidId(reservationId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(reservationId)
+        && isVerifiedUser()
+        && isValidReservation(incoming())
+        && incoming().keys().hasAll([
+          'userId', 'customerName', 'contactPhone', 'reservationDate', 'reservationTime',
+          'durationMinutes', 'timeRange', 'tableNumber', 'tokenNo', 'guestCount',
+          'seatingPreference', 'specialRequest', 'advanceAmount', 'paymentStatus',
+          'paymentMethod', 'paymentReference', 'paidAt', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId', 'customerName', 'contactPhone', 'reservationDate', 'reservationTime',
+          'durationMinutes', 'timeRange', 'tableNumber', 'tokenNo', 'guestCount',
+          'seatingPreference', 'specialRequest', 'advanceAmount', 'paymentStatus',
+          'paymentMethod', 'paymentReference', 'paidAt', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'confirmed'
+        && incoming().paymentStatus == 'paid'
+        && incoming().paidAt == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/tokenLookups/$(incoming().tokenNo));
+
+      allow update: if isValidId(reservationId)
+        && isVerifiedUser()
+        && isValidReservation(incoming())
+        && incoming().userId == existing().userId
+        && incoming().tokenNo == existing().tokenNo
+        && incoming().paidAt == existing().paidAt
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid
+            && existing().status != 'cancelled'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------- Non-PII Public Token Lookup (exact ID get only) ----------
+    match /tokenLookups/{tokenNo} {
+      allow get: if isValidId(tokenNo);
+      allow list: if false;
+
+      allow create: if isValidId(tokenNo)
+        && isVerifiedUser()
+        && isValidTokenLookup(incoming())
+        && incoming().keys().hasAll([
+          'reservationId', 'userId', 'tokenNo', 'customerName', 'reservationDate',
+          'timeRange', 'tableNumber', 'guestCount', 'seatingPreference',
+          'advanceAmount', 'paymentStatus', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'reservationId', 'userId', 'tokenNo', 'customerName', 'reservationDate',
+          'timeRange', 'tableNumber', 'guestCount', 'seatingPreference',
+          'advanceAmount', 'paymentStatus', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().tokenNo == tokenNo
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'confirmed'
+        && incoming().paymentStatus == 'paid'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/reservations/$(incoming().reservationId));
+
+      allow update: if isValidId(tokenNo)
+        && isVerifiedUser()
+        && isValidTokenLookup(incoming())
+        && incoming().reservationId == existing().reservationId
+        && incoming().userId == existing().userId
+        && incoming().tokenNo == existing().tokenNo
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid
+            && existing().status != 'cancelled'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------- Bulk Orders & Full Hotel Bookings ----------
+    match /bulkBookings/{bookingId} {
+      allow get: if isValidId(bookingId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(bookingId)
+        && isVerifiedUser()
+        && isValidBulkBooking(incoming())
+        && incoming().keys().hasAll([
+          'userId', 'enquiryToken', 'bookingType', 'contactName', 'contactPhone',
+          'contactEmail', 'eventDate', 'eventTimeRange', 'packageId', 'quantity',
+          'estimatedTotal', 'suggestedAdvance', 'notes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId', 'enquiryToken', 'bookingType', 'contactName', 'contactPhone',
+          'contactEmail', 'eventDate', 'eventTimeRange', 'packageId', 'quantity',
+          'estimatedTotal', 'suggestedAdvance', 'notes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(bookingId)
+        && isVerifiedUser()
+        && isValidBulkBooking(incoming())
+        && incoming().userId == existing().userId
+        && incoming().enquiryToken == existing().enquiryToken
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid
+            && existing().status != 'cancelled'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+  }
+}

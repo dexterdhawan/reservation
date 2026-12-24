@@ -7,13 +7,17 @@
     "dev": "node server.js",
     "start": "node server.js",
     "build": "node scripts/build.js",
-    "lint": "node --check server.js && node --check app.js && node --check config.js && node --check lib/bookingLogic.js && node --check scripts/build.js",
-    "test": "node --test lib/bookingLogic.test.js"
+    "lint": "node --check server.js && node --check app.js && node --check config.js && node --check lib/bookingLogic.js && node --check lib/menuData.js && node --check lib/firebase.js && node --check scripts/build.js",
+    "test": "node --test lib/bookingLogic.test.js lib/menuData.test.js"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
     "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "eslint": "^10.17.0"
   }
 }

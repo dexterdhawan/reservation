@@ -5,9 +5,31 @@ import {
   computeTimeRange,
   estimateBulkOrderTotal,
   generateToken,
-  normalizeSupabaseUrl,
   validateAdvancePayment
 } from './lib/bookingLogic.js';
+import { MENU_CATEGORIES, filterMenuItems } from './lib/menuData.js';
+import {
+  OperationType,
+  collection,
+  createUserWithEmailAndPassword,
+  doc,
+  getDoc,
+  getDocs,
+  handleFirestoreError,
+  initFirebase,
+  limit,
+  onAuthStateChanged,
+  query,
+  sendEmailVerification,
+  serverTimestamp,
+  setDoc,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  where,
+  writeBatch
+} from './lib/firebase.js';
 
 // Two-tier Google Maps quota & auth failure listener
 window.gm_authFailure = () => {
@@ -26,56 +48,33 @@ window.addEventListener('gmp-quota-exceeded', () => {
   if (banner) banner.hidden = false;
 });
 
-const STORAGE_KEYS = {
-  users: 'tabletime_cs_users_v1',
-  session: 'tabletime_cs_session_v1',
-  reservations: 'tabletime_cs_reservations_v1',
-  bulk: 'tabletime_cs_bulk_v1'
-};
-
+const ADMIN_EMAIL = 'vivekdhawan063@gmail.com';
 const config = window.TABLETIME_CONFIG || {};
-const supabaseUrl = normalizeSupabaseUrl(config.supabaseUrl);
-const supabaseAnonKey = String(config.supabaseAnonKey || '').trim();
-const supabaseConfigured = Boolean(
-  supabaseUrl &&
-    supabaseAnonKey &&
-    !supabaseUrl.includes('YOUR_PROJECT') &&
-    !supabaseAnonKey.includes('YOUR_SUPABASE')
-);
-const client =
-  supabaseConfigured && window.supabase
-    ? window.supabase.createClient(supabaseUrl, supabaseAnonKey)
-    : null;
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 
 const state = {
+  auth: null,
+  db: null,
+  googleProvider: null,
+  firebaseReady: false,
   currentUser: null,
   currentProfile: null,
   reservations: [],
   bulkBookings: [],
-  bulkTableMissing: false,
   lookupToken: '',
   modalToken: '',
+  activeMenuCategory: 'all',
   messageTimer: null
 };
 
-function readStorage(key, fallback) {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeStorage(key, value) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota errors in restricted browsing contexts.
-  }
+function isUserAdmin() {
+  if (!state.currentUser || !state.currentUser.emailVerified) return false;
+  return (
+    String(state.currentUser.email || '').toLowerCase() === ADMIN_EMAIL ||
+    state.currentProfile?.role === 'admin'
+  );
 }
 
 function localDateString() {
@@ -92,14 +91,22 @@ function displayDate(value) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(date);
 }
 
-function displayTimestamp(iso) {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
+function toMillis(ts) {
+  if (!ts) return 0;
+  if (typeof ts.toMillis === 'function') return ts.toMillis();
+  if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+}
+
+function displayTimestamp(value) {
+  if (!value) return '';
+  const ms = toMillis(value);
+  if (!ms) return '';
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: 'medium',
     timeStyle: 'short'
-  }).format(date);
+  }).format(new Date(ms));
 }
 
 function formatINR(value) {
@@ -114,12 +121,30 @@ function showMessage(text, type = 'info') {
   message.hidden = false;
   state.messageTimer = setTimeout(() => {
     message.hidden = true;
-  }, 7000);
+  }, 7500);
+}
+
+function friendlyAuthError(error) {
+  const code = error?.code || '';
+  if (code === 'auth/popup-closed-by-user') return 'Sign-in popup was closed before completing.';
+  if (code === 'auth/popup-blocked') return 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-in is not enabled yet in Firebase Console. Use "Continue with Google" above, or enable Email/Password under Firebase Console → Authentication → Sign-in method.';
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+    return 'Invalid email or password. If you are new, click Create account or use Continue with Google.';
+  }
+  if (code === 'auth/email-already-in-use') return 'An account with this email already exists. Please sign in.';
+  if (code === 'auth/weak-password') return 'Password must be at least 6 characters.';
+  if (code === 'auth/invalid-email') return 'Please enter a valid email address.';
+  if (code === 'auth/too-many-requests') return 'Too many attempts. Please wait a moment and try again.';
+  return error?.message || 'Authentication failed. Please try again.';
 }
 
 // ---------- Multi-page Hash Router ----------
 const VIEW_HASHES = {
   home: ['home', 'reserve', 'reservations', 'account', ''],
+  menu: ['menu'],
   'bulk-booking': ['bulk-booking'],
   about: ['about'],
   terms: ['terms'],
@@ -145,16 +170,14 @@ function applyRoute() {
       (view === 'home' && anchor === 'reservations' && key === 'bookings') ||
       (view === 'home' && anchor === 'account' && key === 'account') ||
       (view === 'home' && (!anchor || anchor === 'home' || anchor === 'reserve') && key === 'home') ||
-      (view === key);
+      (view !== 'home' && view === key);
     if (isActive) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  if (view === 'about') {
-    renderMap();
-  }
-  if (view === 'bulk-booking') {
-    renderBulkList();
-  }
+  if (view === 'menu') renderMenu();
+  if (view === 'about') renderMap();
+  if (view === 'bulk-booking') renderBulkList();
+
   if (view === 'home' && anchor && anchor !== 'home') {
     const target = document.getElementById(anchor);
     if (target) {
@@ -209,145 +232,156 @@ function renderMap() {
   mapRendered = true;
 }
 
-// ---------- Local Preview Data Store ----------
-function loadLocalReservations() {
-  const existing = readStorage(STORAGE_KEYS.reservations, null);
-  if (Array.isArray(existing)) return existing;
-  const seed = [
-    {
-      id: 'seed-1',
-      user_id: 'demo-customer',
-      customer_name: 'Aarav Sharma',
-      contact_phone: '+91 98160 11223',
-      reservation_date: localDateString(),
-      reservation_time: '6:00 PM',
-      duration_minutes: 90,
-      time_range: '6:00 PM – 7:30 PM',
-      table_number: 'T-05',
-      token_no: `CS-${localDateString().replaceAll('-', '').slice(4, 8)}-108`,
-      guest_count: 2,
-      seating_preference: 'Window table',
-      special_request: 'Window view near Baijnath Temple road',
-      advance_amount: ADVANCE_AMOUNT_INR,
-      payment_status: 'paid',
-      payment_method: 'UPI',
-      payment_reference: 'UTR20261224108',
-      paid_at: new Date().toISOString(),
-      status: 'confirmed',
-      created_at: new Date().toISOString()
-    }
-  ];
-  writeStorage(STORAGE_KEYS.reservations, seed);
-  return seed;
-}
-
-function loadLocalBulkBookings() {
-  return readStorage(STORAGE_KEYS.bulk, []);
-}
-
-function loadLocalUsers() {
-  const users = readStorage(STORAGE_KEYS.users, null);
-  if (Array.isArray(users)) return users;
-  const seedUsers = [
-    {
-      id: 'demo-customer',
-      full_name: 'Aarav Sharma',
-      email: 'guest@choudharysweets.example',
-      password: 'password123',
-      role: 'customer'
-    },
-    {
-      id: 'demo-admin',
-      full_name: 'Choudhary Sweets Manager',
-      email: 'admin@choudharysweets.example',
-      password: 'password123',
-      role: 'admin'
-    }
-  ];
-  writeStorage(STORAGE_KEYS.users, seedUsers);
-  return seedUsers;
-}
-
 // ---------- UI Role & Session ----------
 function setRoleLayout() {
-  const isAdmin = state.currentProfile?.role === 'admin';
-  $('#accountHeading').textContent = isAdmin ? 'Administrator account' : 'Your TableTime account';
-  $('#accountIntro').textContent = isAdmin
-    ? 'Review every table reservation, arrival Token No., ₹200 advance payment reference, and update booking statuses.'
-    : 'Sign in to reserve a table, save your Token No. and ₹200 advance receipts, and manage bookings in one place.';
-  $('#roleBadge').textContent = isAdmin ? 'Administrator' : 'Customer';
-  $('#bookingsHeading').textContent = isAdmin ? 'All reservations' : 'My bookings';
-  $('#bookingsEyebrow').textContent = isAdmin ? 'Administrator panel' : 'Reservation history';
+  const admin = isUserAdmin();
+  $('#accountHeading').textContent = admin
+    ? 'Administrator account'
+    : state.currentUser
+      ? 'Your TableTime account'
+      : 'Sign in or create an account';
+  $('#accountIntro').textContent = admin
+    ? 'Review every table reservation, arrival Token No., ₹200 advance payment reference, bulk enquiries, and update booking statuses.'
+    : 'Sign in with Google or email to reserve a table, save your Token No. and ₹200 advance receipts, and manage bookings in one place.';
+  $('#roleBadge').textContent = admin ? 'Administrator' : 'Customer';
+  $('#bookingsHeading').textContent = admin ? 'All reservations' : 'My bookings';
+  $('#bookingsEyebrow').textContent = admin ? 'Administrator panel' : 'Reservation history';
 }
 
-function applySession(user, profile) {
+async function ensureUserProfile(user) {
+  if (!state.db || !user || !user.emailVerified) {
+    return {
+      fullName: user?.displayName || 'Customer',
+      email: user?.email || '',
+      role: String(user?.email || '').toLowerCase() === ADMIN_EMAIL && user?.emailVerified ? 'admin' : 'customer'
+    };
+  }
+  const path = `users/${user.uid}`;
+  const userRef = doc(state.db, 'users', user.uid);
+  try {
+    const snap = await getDoc(userRef);
+    if (snap.exists()) return snap.data();
+
+    const profile = {
+      fullName: String(user.displayName || user.email?.split('@')[0] || 'Customer').trim().slice(0, 100),
+      email: String(user.email || '').trim().slice(0, 200),
+      role: 'customer',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+    await setDoc(userRef, profile);
+    return {
+      ...profile,
+      role: String(user.email || '').toLowerCase() === ADMIN_EMAIL ? 'admin' : 'customer'
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+async function applySession(user) {
   state.currentUser = user || null;
-  state.currentProfile = profile || null;
-  const signedIn = Boolean(state.currentUser);
+  state.currentProfile = null;
+  const signedIn = Boolean(user);
+  const verified = Boolean(user?.emailVerified);
+
   $('#signedOutPanel').hidden = signedIn;
   $('#signedInPanel').hidden = !signedIn;
   $('#logoutButton').hidden = !signedIn;
   $('#accountNav').hidden = signedIn;
-  $('#signinPrompt').hidden = signedIn;
-  $('#reservationForm').hidden = !signedIn;
-  $('#refreshBookings').hidden = !signedIn;
+  $('#verifyBanner').hidden = !(signedIn && !verified);
+  $('#signinPrompt').hidden = verified;
+  $('#reservationForm').hidden = !verified;
+  $('#refreshBookings').hidden = !verified;
 
   if (!signedIn) {
     $('#signedInName').textContent = '';
     $('#signedInEmail').textContent = '';
+    $('#signinPrompt').textContent =
+      'Please sign in above before requesting a table reservation.';
+    state.reservations = [];
+    state.bulkBookings = [];
+    setRoleLayout();
+    renderBookings();
+    renderBulkList();
+    return;
+  }
+
+  $('#signedInName').textContent = user.displayName || user.email?.split('@')[0] || 'Customer';
+  $('#signedInEmail').textContent = user.email || '';
+
+  if (!verified) {
+    $('#signinPrompt').textContent =
+      'Verify your email address using the link sent to your inbox (or sign in with Google) to reserve a table.';
+    state.reservations = [];
+    state.bulkBookings = [];
     setRoleLayout();
     renderBookings();
     return;
   }
 
-  const displayName =
-    state.currentProfile?.full_name ||
-    state.currentUser.user_metadata?.full_name ||
-    state.currentUser.full_name ||
-    'Customer';
+  try {
+    state.currentProfile = await ensureUserProfile(user);
+  } catch {
+    state.currentProfile = {
+      fullName: user.displayName || 'Customer',
+      email: user.email || '',
+      role: 'customer'
+    };
+  }
+
+  const displayName = state.currentProfile?.fullName || user.displayName || 'Customer';
   $('#signedInName').textContent = displayName;
-  $('#signedInEmail').textContent = state.currentUser.email || '';
   $('#customerName').value = displayName;
   $('#bulkName').value = $('#bulkName').value || displayName;
-  $('#bulkEmail').value = $('#bulkEmail').value || state.currentUser.email || '';
+  $('#bulkEmail').value = $('#bulkEmail').value || user.email || '';
   setRoleLayout();
-  renderBookings();
+  await renderBookings();
+  if (resolveView(window.location.hash).view === 'bulk-booking') {
+    await renderBulkList();
+  }
   updateSlotPreview();
 }
 
-// ---------- Reservations Fetching ----------
+// ---------- Firestore Data Fetching ----------
 async function fetchReservations() {
-  if (!client) {
-    state.reservations = loadLocalReservations();
-    return state.reservations;
+  if (!state.db || !state.currentUser?.emailVerified) {
+    state.reservations = [];
+    return [];
   }
-  const { data, error } = await client
-    .from('reservations')
-    .select('*')
-    .order('created_at', { ascending: false });
-  if (error) {
-    throw error;
+  const path = 'reservations';
+  try {
+    const q = isUserAdmin()
+      ? query(collection(state.db, path), limit(100))
+      : query(collection(state.db, path), where('userId', '==', state.currentUser.uid), limit(50));
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    state.reservations = items;
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
-  state.reservations = data || [];
-  return state.reservations;
 }
 
 async function fetchBulkBookings() {
-  if (!client || state.bulkTableMissing) {
-    state.bulkBookings = loadLocalBulkBookings();
-    return state.bulkBookings;
+  if (!state.db || !state.currentUser?.emailVerified) {
+    state.bulkBookings = [];
+    return [];
   }
-  const { data, error } = await client
-    .from('bulk_bookings')
-    .select('*')
-    .order('created_at', { ascending: false });
-  if (error) {
-    state.bulkTableMissing = true;
-    state.bulkBookings = loadLocalBulkBookings();
-    return state.bulkBookings;
+  const path = 'bulkBookings';
+  try {
+    const q = isUserAdmin()
+      ? query(collection(state.db, path), limit(100))
+      : query(collection(state.db, path), where('userId', '==', state.currentUser.uid), limit(50));
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    state.bulkBookings = items;
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
-  state.bulkBookings = data || [];
-  return state.bulkBookings;
 }
 
 // ---------- Slot Preview ----------
@@ -377,7 +411,15 @@ function updateSlotPreview() {
     return;
   }
 
-  const assignment = assignTable(state.reservations, date, time, duration, guests, preference);
+  const normalizedForLogic = state.reservations.map((r) => ({
+    reservation_date: r.reservationDate,
+    reservation_time: r.reservationTime,
+    duration_minutes: r.durationMinutes,
+    table_number: r.tableNumber,
+    status: r.status
+  }));
+
+  const assignment = assignTable(normalizedForLogic, date, time, duration, guests, preference);
   if (!assignment) {
     preview.classList.remove('unavailable');
     main.textContent = 'Select a valid arrival time slot.';
@@ -398,8 +440,8 @@ function updateSlotPreview() {
     : `Your chosen preference is full at this slot — Table ${assignment.tableNumber} (${assignment.area}) is available instead.`;
 }
 
-// ---------- Render Booking Card Helper ----------
-function buildBookingCard(booking, isAdmin) {
+// ---------- Render Booking Card ----------
+function buildBookingCard(booking, { isAdmin = false, isPublicLookup = false } = {}) {
   const card = document.createElement('article');
   card.className = 'booking';
 
@@ -409,58 +451,69 @@ function buildBookingCard(booking, isAdmin) {
   const head = document.createElement('div');
   head.className = 'booking-head';
   const title = document.createElement('h3');
-  title.textContent = `${booking.customer_name} · ${booking.guest_count >= 7 ? '7+' : booking.guest_count} guest${booking.guest_count === 1 ? '' : 's'}`;
+  const guests = Number(booking.guestCount) || 1;
+  title.textContent = `${booking.customerName} · ${guests >= 7 ? '7+' : guests} guest${guests === 1 ? '' : 's'}`;
   head.append(title);
 
-  if (booking.token_no) {
+  if (booking.tokenNo) {
     const tokenTag = document.createElement('span');
     tokenTag.className = 'token-tag';
-    tokenTag.textContent = `Token: ${booking.token_no}`;
+    tokenTag.textContent = `Token: ${booking.tokenNo}`;
     head.append(tokenTag);
   }
   detail.append(head);
 
   const rangeInfo =
-    booking.time_range ||
-    computeTimeRange(booking.reservation_time, booking.duration_minutes || 90)?.label ||
-    booking.reservation_time;
+    booking.timeRange ||
+    computeTimeRange(booking.reservationTime, booking.durationMinutes || 90)?.label ||
+    booking.reservationTime;
   const tableStrip = document.createElement('div');
   tableStrip.className = 'table-window-strip';
-  tableStrip.textContent = booking.table_number
-    ? `Table ${booking.table_number} · Yours from ${rangeInfo}`
+  tableStrip.textContent = booking.tableNumber
+    ? `Table ${booking.tableNumber} · Yours from ${rangeInfo}`
     : `Reserved window: ${rangeInfo}`;
   detail.append(tableStrip);
 
   const summary = document.createElement('p');
-  summary.textContent = `${displayDate(booking.reservation_date)} · ${booking.seating_preference || 'Any available table'}`;
+  summary.textContent = `${displayDate(booking.reservationDate)} · ${booking.seatingPreference || 'Any available table'}`;
   detail.append(summary);
 
   const paymentLine = document.createElement('p');
   paymentLine.className = 'payment-line';
-  const advAmount = booking.advance_amount ?? ADVANCE_AMOUNT_INR;
-  const payMethod = booking.payment_method || 'UPI';
-  const payRef = booking.payment_reference ? ` · Ref: ${booking.payment_reference}` : '';
-  const paidTime = booking.paid_at ? ` · Paid ${displayTimestamp(booking.paid_at)}` : '';
-  paymentLine.textContent = `₹${advAmount} Advance ${booking.payment_status === 'paid' ? 'Paid' : booking.payment_status || 'Paid'} (${payMethod}${payRef})${paidTime}`;
+  const advAmount = booking.advanceAmount ?? ADVANCE_AMOUNT_INR;
+  const statusLabel =
+    booking.paymentStatus === 'paid'
+      ? 'Paid'
+      : booking.paymentStatus === 'refunded'
+        ? 'Refunded'
+        : 'Pending';
+  if (isPublicLookup) {
+    paymentLine.textContent = `₹${advAmount} Advance ${statusLabel}`;
+  } else {
+    const payMethod = booking.paymentMethod || 'UPI';
+    const payRef = booking.paymentReference ? ` · Ref: ${booking.paymentReference}` : '';
+    const paidTime = booking.paidAt ? ` · Paid ${displayTimestamp(booking.paidAt)}` : '';
+    paymentLine.textContent = `₹${advAmount} Advance ${statusLabel} (${payMethod}${payRef})${paidTime}`;
+  }
   detail.append(paymentLine);
 
-  if (isAdmin && booking.contact_phone) {
+  if (isAdmin && booking.contactPhone) {
     const contact = document.createElement('p');
-    contact.textContent = `Customer phone: ${booking.contact_phone}`;
+    contact.textContent = `Customer phone: ${booking.contactPhone}`;
     detail.append(contact);
   }
-  if (booking.special_request) {
+  if (!isPublicLookup && booking.specialRequest) {
     const req = document.createElement('p');
-    req.textContent = `Special request: ${booking.special_request}`;
+    req.textContent = `Special request: ${booking.specialRequest}`;
     detail.append(req);
   }
 
   const actions = document.createElement('div');
   actions.className = 'booking-actions';
-  if (isAdmin) {
+  if (isAdmin && !isPublicLookup) {
     const status = document.createElement('select');
     status.className = 'status-select';
-    status.setAttribute('aria-label', `Update status for ${booking.customer_name}'s reservation`);
+    status.setAttribute('aria-label', `Update status for ${booking.customerName}'s reservation`);
     for (const value of ['pending', 'confirmed', 'cancelled']) {
       const option = document.createElement('option');
       option.value = value;
@@ -468,13 +521,27 @@ function buildBookingCard(booking, isAdmin) {
       option.selected = booking.status === value;
       status.append(option);
     }
-    status.addEventListener('change', () => updateStatus(booking.id, status.value, status));
+    status.addEventListener('change', () => updateReservationStatus(booking, status.value, status));
     actions.append(status);
   } else {
     const badge = document.createElement('span');
     badge.className = `badge ${booking.status}`;
     badge.textContent = booking.status;
     actions.append(badge);
+
+    if (
+      !isPublicLookup &&
+      state.currentUser &&
+      booking.userId === state.currentUser.uid &&
+      booking.status !== 'cancelled'
+    ) {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'cancel-btn';
+      cancelBtn.textContent = 'Cancel booking';
+      cancelBtn.addEventListener('click', () => updateReservationStatus(booking, 'cancelled', cancelBtn));
+      actions.append(cancelBtn);
+    }
   }
 
   card.append(detail, actions);
@@ -486,37 +553,24 @@ async function renderBookings() {
   const emptyState = $('#emptyState');
   bookingList.replaceChildren();
 
-  if (client && !state.currentUser) {
-    renderTokenLookupResult();
-    emptyState.textContent = 'Sign in to view your reservations.';
+  if (!state.currentUser || !state.currentUser.emailVerified) {
+    emptyState.textContent = state.currentUser
+      ? 'Verify your email address to view your reservations.'
+      : 'Sign in above to view your reservations, or enter a Token No. to verify a booking.';
     emptyState.hidden = false;
     return;
   }
 
   try {
     await fetchReservations();
-  } catch (error) {
-    emptyState.textContent = 'Could not load reservations. Please try again.';
-    emptyState.hidden = false;
-    showMessage(error.message, 'error');
-    return;
-  }
-
-  renderTokenLookupResult();
-
-  if (!state.currentUser) {
-    emptyState.textContent = 'Sign in to view your reservations, or enter a Token No. above to verify a booking.';
+  } catch {
+    emptyState.textContent = 'Could not load reservations from Firebase. Please try again.';
     emptyState.hidden = false;
     return;
   }
 
-  const isAdmin = state.currentProfile?.role === 'admin';
-  const visible = isAdmin
-    ? state.reservations
-    : state.reservations.filter((b) => b.user_id === state.currentUser.id);
-
-  if (!visible.length) {
-    emptyState.textContent = isAdmin
+  if (!state.reservations.length) {
+    emptyState.textContent = isUserAdmin()
       ? 'There are no reservations yet.'
       : 'No reservations yet. Use the form above to reserve a table with ₹200 advance.';
     emptyState.hidden = false;
@@ -524,62 +578,117 @@ async function renderBookings() {
   }
 
   emptyState.hidden = true;
-  for (const booking of visible) {
-    bookingList.append(buildBookingCard(booking, isAdmin));
+  const admin = isUserAdmin();
+  for (const booking of state.reservations) {
+    bookingList.append(buildBookingCard(booking, { isAdmin: admin }));
   }
 }
 
-function renderTokenLookupResult() {
+async function lookupToken(rawToken) {
   const box = $('#tokenLookupResult');
   const clearBtn = $('#clearLookupBtn');
   box.replaceChildren();
-  if (!state.lookupToken) {
+
+  const target = String(rawToken || '').trim().toUpperCase();
+  state.lookupToken = target;
+  if (!target) {
     box.hidden = true;
     clearBtn.hidden = true;
     return;
   }
+
   clearBtn.hidden = false;
   box.hidden = false;
 
-  const target = state.lookupToken.trim().toUpperCase();
-  const match = state.reservations.find(
-    (b) => String(b.token_no || '').toUpperCase() === target
-  );
-  if (!match) {
+  if (!/^[A-Z0-9\-]{4,24}$/.test(target)) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
-    empty.textContent = `No reservation found for Token No. "${target}". Please double-check your token.`;
+    empty.textContent = 'Enter a valid Token No. using letters, numbers, and hyphens (e.g. CS-1224-482).';
     box.append(empty);
     return;
   }
-  box.append(buildBookingCard(match, false));
+
+  if (!state.db) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'Service is still loading. Please try again in a moment.';
+    box.append(empty);
+    return;
+  }
+
+  const loading = document.createElement('div');
+  loading.className = 'empty-state';
+  loading.textContent = `Checking Token No. ${target}…`;
+  box.append(loading);
+
+  try {
+    const snap = await getDoc(doc(state.db, 'tokenLookups', target));
+    box.replaceChildren();
+    if (!snap.exists()) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.textContent = `No reservation found for Token No. "${target}". Please double-check your token.`;
+      box.append(empty);
+      return;
+    }
+    box.append(buildBookingCard(snap.data(), { isPublicLookup: true }));
+  } catch (error) {
+    box.replaceChildren();
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'Could not verify token right now. Please try again.';
+    box.append(empty);
+    handleFirestoreError(error, OperationType.GET, `tokenLookups/${target}`);
+  }
 }
 
-// ---------- Admin Status Update ----------
-async function updateStatus(id, status, control) {
+// ---------- Reservation Status Update (Atomic Batch) ----------
+async function updateReservationStatus(booking, newStatus, control) {
+  if (!state.db || !state.currentUser?.emailVerified) return;
   control.disabled = true;
-  if (!client) {
-    const list = loadLocalReservations().map((item) =>
-      item.id === id ? { ...item, status } : item
-    );
-    writeStorage(STORAGE_KEYS.reservations, list);
-    control.disabled = false;
-    showMessage(`Reservation marked ${status}.`, 'success');
+  const resPath = `reservations/${booking.id}`;
+  try {
+    const batch = writeBatch(state.db);
+    batch.update(doc(state.db, 'reservations', booking.id), {
+      status: newStatus,
+      updatedAt: serverTimestamp()
+    });
+    if (booking.tokenNo) {
+      batch.update(doc(state.db, 'tokenLookups', booking.tokenNo), {
+        status: newStatus,
+        updatedAt: serverTimestamp()
+      });
+    }
+    await batch.commit();
+    showMessage(`Reservation marked ${newStatus}.`, 'success');
     await renderBookings();
     updateSlotPreview();
-    return;
+  } catch (error) {
+    control.disabled = false;
+    showMessage('Status could not be updated. Please check permissions and try again.', 'error');
+    handleFirestoreError(error, OperationType.UPDATE, resPath);
   }
+}
 
-  const { error } = await client.from('reservations').update({ status }).eq('id', id);
-  control.disabled = false;
-  if (error) {
-    showMessage(`Status was not updated: ${error.message}`, 'error');
-    await renderBookings();
-    return;
+// ---------- Bulk Status Update ----------
+async function updateBulkStatus(booking, newStatus, control) {
+  if (!state.db || !state.currentUser?.emailVerified) return;
+  control.disabled = true;
+  const path = `bulkBookings/${booking.id}`;
+  try {
+    const batch = writeBatch(state.db);
+    batch.update(doc(state.db, 'bulkBookings', booking.id), {
+      status: newStatus,
+      updatedAt: serverTimestamp()
+    });
+    await batch.commit();
+    showMessage(`Enquiry marked ${newStatus}.`, 'success');
+    await renderBulkList();
+  } catch (error) {
+    control.disabled = false;
+    showMessage('Could not update enquiry status.', 'error');
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
-  showMessage(`Reservation marked ${status}.`, 'success');
-  await renderBookings();
-  updateSlotPreview();
 }
 
 // ---------- Modal Pass ----------
@@ -608,111 +717,99 @@ function closePassModal() {
   modal.setAttribute('aria-hidden', 'true');
 }
 
-// ---------- Auth Handlers ----------
-async function signInLocal(email, password) {
-  const users = loadLocalUsers();
-  const match = users.find(
-    (u) => u.email.toLowerCase() === email.trim().toLowerCase() && u.password === password
-  );
-  if (!match) {
-    showMessage('Invalid email or password. Try the demo buttons above or create a new account.', 'error');
+// ---------- Auth Event Handlers ----------
+$('#googleSignInBtn').addEventListener('click', async () => {
+  if (!state.auth || !state.googleProvider) {
+    showMessage('Firebase is still loading. Please try again in a moment.', 'error');
     return;
   }
-  writeStorage(STORAGE_KEYS.session, match.id);
-  applySession(
-    { id: match.id, email: match.email, full_name: match.full_name },
-    { full_name: match.full_name, role: match.role }
-  );
-  showMessage(`Signed in as ${match.full_name}.`, 'success');
-}
+  try {
+    await signInWithPopup(state.auth, state.googleProvider);
+    showMessage('Signed in with Google.', 'success');
+  } catch (error) {
+    showMessage(friendlyAuthError(error), 'error');
+  }
+});
 
 $('#loginForm').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const data = Object.fromEntries(new FormData(event.currentTarget));
-  if (!client) {
-    await signInLocal(data.email, data.password);
-    event.currentTarget.reset();
-    return;
-  }
-  const { error } = await client.auth.signInWithPassword({
-    email: data.email.trim(),
-    password: data.password
-  });
-  if (error) showMessage(error.message, 'error');
-  else {
-    event.currentTarget.reset();
+  if (!state.auth) return;
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  try {
+    await signInWithEmailAndPassword(state.auth, String(data.email || '').trim(), data.password);
+    form.reset();
     showMessage('You are signed in.', 'success');
+  } catch (error) {
+    showMessage(friendlyAuthError(error), 'error');
   }
 });
 
 $('#signupForm').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const data = Object.fromEntries(new FormData(event.currentTarget));
-  const fullName = data.fullName.trim();
-  const email = data.email.trim();
-  if (!client) {
-    const users = loadLocalUsers();
-    if (users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
-      showMessage('An account with this email already exists. Please sign in.', 'error');
-      return;
+  if (!state.auth) return;
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  const fullName = String(data.fullName || '').trim().slice(0, 100);
+  const email = String(data.email || '').trim();
+  try {
+    const cred = await createUserWithEmailAndPassword(state.auth, email, data.password);
+    if (fullName) {
+      await updateProfile(cred.user, { displayName: fullName });
     }
-    const newUser = {
-      id: `local-${Date.now()}`,
-      full_name: fullName,
-      email,
-      password: data.password,
-      role: 'customer'
-    };
-    users.push(newUser);
-    writeStorage(STORAGE_KEYS.users, users);
-    writeStorage(STORAGE_KEYS.session, newUser.id);
-    event.currentTarget.reset();
-    applySession(
-      { id: newUser.id, email: newUser.email, full_name: newUser.full_name },
-      { full_name: newUser.full_name, role: 'customer' }
-    );
-    showMessage('Account created. You are now signed in.', 'success');
-    return;
-  }
-
-  const { data: result, error } = await client.auth.signUp({
-    email,
-    password: data.password,
-    options: { data: { full_name: fullName }, emailRedirectTo: window.location.origin }
-  });
-  if (error) showMessage(error.message, 'error');
-  else {
-    event.currentTarget.reset();
-    if (result.session) showMessage('Account created. You are signed in.', 'success');
-    else showMessage('Account created. Check your email to confirm it, then sign in.', 'success');
+    try {
+      await sendEmailVerification(cred.user);
+    } catch {
+      // Verification email dispatch may be throttled on repeated attempts.
+    }
+    form.reset();
+    showMessage('Account created! Please verify your email inbox (or sign in with Google).', 'success');
+  } catch (error) {
+    showMessage(friendlyAuthError(error), 'error');
   }
 });
 
-$('#demoCustomerBtn').addEventListener('click', () => {
-  signInLocal('guest@choudharysweets.example', 'password123');
+$('#resendVerifyBtn').addEventListener('click', async () => {
+  if (!state.currentUser) return;
+  try {
+    await sendEmailVerification(state.currentUser);
+    showMessage('Verification email sent. Check your inbox and spam folder.', 'success');
+  } catch (error) {
+    showMessage(friendlyAuthError(error), 'error');
+  }
 });
 
-$('#demoAdminBtn').addEventListener('click', () => {
-  signInLocal('admin@choudharysweets.example', 'password123');
+$('#refreshVerifyBtn').addEventListener('click', async () => {
+  if (!state.currentUser) return;
+  try {
+    await state.currentUser.reload();
+    await state.currentUser.getIdToken(true);
+    await applySession(state.currentUser);
+    if (state.currentUser.emailVerified) {
+      showMessage('Email verified! You can now reserve tables.', 'success');
+    } else {
+      showMessage('Your email is not verified yet. Please click the link in your inbox first.', 'info');
+    }
+  } catch (error) {
+    showMessage(friendlyAuthError(error), 'error');
+  }
 });
 
 $('#logoutButton').addEventListener('click', async () => {
-  if (!client) {
-    window.localStorage.removeItem(STORAGE_KEYS.session);
-    applySession(null, null);
+  if (!state.auth) return;
+  try {
+    await signOut(state.auth);
     showMessage('You are signed out.', 'success');
-    return;
+  } catch (error) {
+    showMessage(friendlyAuthError(error), 'error');
   }
-  const { error } = await client.auth.signOut();
-  if (error) showMessage(error.message, 'error');
-  else showMessage('You are signed out.', 'success');
 });
 
-// ---------- Reservation Submission ----------
+// ---------- Reservation Submission (Atomic Batch) ----------
 $('#reservationForm').addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (!state.currentUser) {
-    showMessage('Sign in before requesting a reservation.', 'error');
+  if (!state.db || !state.currentUser?.emailVerified) {
+    showMessage('Please sign in with a verified account before reserving a table.', 'error');
     return;
   }
 
@@ -720,9 +817,19 @@ $('#reservationForm').addEventListener('submit', async (event) => {
   const data = Object.fromEntries(new FormData(form));
   const guestCount = Number(data.guests);
   const durationMinutes = Number(data.duration) || 90;
+  const customerName = String(data.customerName || '').trim().slice(0, 100);
+  const contactPhone = String(data.phone || '').trim().slice(0, 30);
 
+  if (!customerName || contactPhone.length < 6) {
+    showMessage('Please enter your full name and a valid phone number.', 'error');
+    return;
+  }
   if (!Number.isInteger(guestCount) || guestCount < 1 || guestCount > 7) {
     showMessage('Choose a valid number of guests.', 'error');
+    return;
+  }
+  if (![60, 90, 120].includes(durationMinutes)) {
+    showMessage('Choose a valid reserved duration.', 'error');
     return;
   }
 
@@ -737,8 +844,15 @@ $('#reservationForm').addEventListener('submit', async (event) => {
     return;
   }
 
+  const normalizedForLogic = state.reservations.map((r) => ({
+    reservation_date: r.reservationDate,
+    reservation_time: r.reservationTime,
+    duration_minutes: r.durationMinutes,
+    table_number: r.tableNumber,
+    status: r.status
+  }));
   const assignment = assignTable(
-    state.reservations,
+    normalizedForLogic,
     data.date,
     data.time,
     durationMinutes,
@@ -750,77 +864,83 @@ $('#reservationForm').addEventListener('submit', async (event) => {
     return;
   }
 
-  const existingTokens = state.reservations.map((b) => b.token_no).filter(Boolean);
+  const existingTokens = state.reservations.map((b) => b.tokenNo).filter(Boolean);
   const tokenNo = generateToken('CS', data.date, existingTokens);
-  const paidAt = new Date().toISOString();
+  const reservationRef = doc(collection(state.db, 'reservations'));
+  const lookupRef = doc(state.db, 'tokenLookups', tokenNo);
+  const nowTs = serverTimestamp();
 
-  const reservation = {
-    id: `res-${Date.now()}`,
-    user_id: state.currentUser.id,
-    customer_name: data.customerName.trim(),
-    contact_phone: data.phone.trim(),
-    reservation_date: data.date,
-    reservation_time: data.time,
-    duration_minutes: durationMinutes,
-    time_range: assignment.timeRange,
-    table_number: assignment.tableNumber,
-    token_no: tokenNo,
-    guest_count: guestCount,
-    seating_preference: assignment.area,
-    special_request: data.request.trim() || null,
-    advance_amount: paymentCheck.amount,
-    payment_status: 'paid',
-    payment_method: paymentCheck.method,
-    payment_reference: paymentCheck.reference,
-    paid_at: paidAt,
+  const reservationDoc = {
+    userId: state.currentUser.uid,
+    customerName,
+    contactPhone,
+    reservationDate: data.date,
+    reservationTime: data.time,
+    durationMinutes,
+    timeRange: assignment.timeRange,
+    tableNumber: assignment.tableNumber,
+    tokenNo,
+    guestCount,
+    seatingPreference: assignment.area,
+    specialRequest: String(data.request || '').trim().slice(0, 500),
+    advanceAmount: paymentCheck.amount,
+    paymentStatus: 'paid',
+    paymentMethod: paymentCheck.method,
+    paymentReference: paymentCheck.reference.slice(0, 64),
+    paidAt: nowTs,
     status: 'confirmed',
-    created_at: paidAt
+    createdAt: nowTs,
+    updatedAt: nowTs
   };
 
-  if (!client) {
-    const next = [reservation, ...loadLocalReservations()];
-    writeStorage(STORAGE_KEYS.reservations, next);
-  } else {
-    const payload = { ...reservation };
-    delete payload.id;
-    let { error } = await client.from('reservations').insert(payload);
-    if (error && /column .* does not exist|schema cache/i.test(error.message || '')) {
-      const legacyPayload = {
-        user_id: reservation.user_id,
-        customer_name: reservation.customer_name,
-        contact_phone: reservation.contact_phone,
-        reservation_date: reservation.reservation_date,
-        reservation_time: reservation.reservation_time,
-        guest_count: reservation.guest_count,
-        seating_preference: reservation.seating_preference,
-        special_request: `Token: ${reservation.token_no} | Table: ${reservation.table_number} (${reservation.time_range}) | ₹200 Paid (${reservation.payment_method} Ref: ${reservation.payment_reference})${reservation.special_request ? ` | ${reservation.special_request}` : ''}`
-      };
-      ({ error } = await client.from('reservations').insert(legacyPayload));
-    }
-    if (error) {
-      showMessage(`Reservation could not be saved: ${error.message}`, 'error');
-      return;
-    }
+  const lookupDoc = {
+    reservationId: reservationRef.id,
+    userId: state.currentUser.uid,
+    tokenNo,
+    customerName,
+    reservationDate: data.date,
+    timeRange: assignment.timeRange,
+    tableNumber: assignment.tableNumber,
+    guestCount,
+    seatingPreference: assignment.area,
+    advanceAmount: paymentCheck.amount,
+    paymentStatus: 'paid',
+    status: 'confirmed',
+    createdAt: nowTs,
+    updatedAt: nowTs
+  };
+
+  const submitBtn = $('#submitReservationBtn');
+  submitBtn.disabled = true;
+  try {
+    const batch = writeBatch(state.db);
+    batch.set(reservationRef, reservationDoc);
+    batch.set(lookupRef, lookupDoc);
+    await batch.commit();
+  } catch (error) {
+    submitBtn.disabled = false;
+    showMessage('Reservation could not be saved. Please check your details and try again.', 'error');
+    handleFirestoreError(error, OperationType.CREATE, `reservations/${reservationRef.id}`);
   }
+  submitBtn.disabled = false;
 
   openPassModal({
     eyebrow: '₹200 Advance Confirmed',
-    title: `Table ${reservation.table_number} Reserved`,
+    title: `Table ${assignment.tableNumber} Reserved`,
     tokenLabel: 'Show this Token No. on arrival',
     token: tokenNo,
     metaLines: [
-      `Table: ${reservation.table_number} (${reservation.seating_preference})`,
-      `Reserved Time: ${displayDate(reservation.reservation_date)}, ${reservation.time_range}`,
+      `Table: ${assignment.tableNumber} (${assignment.area})`,
+      `Reserved Time: ${displayDate(data.date)}, ${assignment.timeRange}`,
       `Guests: ${guestCount >= 7 ? '7+' : guestCount}`,
-      `Advance Paid: ₹${reservation.advance_amount} (${reservation.payment_method} · Ref: ${reservation.payment_reference})`,
-      `Paid At: ${displayTimestamp(paidAt)}`,
+      `Advance Paid: ₹${paymentCheck.amount} (${paymentCheck.method} · Ref: ${paymentCheck.reference})`,
       `Location: ${RESTAURANT_INFO.name}, ${RESTAURANT_INFO.addressLine1}, Baijnath`
     ],
-    message: `${reservation.customer_name}, Table ${reservation.table_number} is yours from ${reservation.time_range}. Please show Token No. ${tokenNo} at Choudhary Sweets upon arrival.`
+    message: `${customerName}, Table ${assignment.tableNumber} is yours from ${assignment.timeRange}. Please show Token No. ${tokenNo} at Choudhary Sweets upon arrival.`
   });
 
   form.reset();
-  $('#customerName').value = state.currentProfile?.full_name || state.currentUser.full_name || '';
+  $('#customerName').value = state.currentProfile?.fullName || state.currentUser.displayName || '';
   $('#date').min = localDateString();
   $('#date').value = localDateString();
   $('#duration').value = '90';
@@ -849,13 +969,11 @@ $('#paymentMethod').addEventListener('change', () => {
 // Token Lookup
 $('#tokenLookupForm').addEventListener('submit', (event) => {
   event.preventDefault();
-  state.lookupToken = $('#tokenLookupInput').value.trim();
-  renderTokenLookupResult();
+  lookupToken($('#tokenLookupInput').value);
 });
 $('#clearLookupBtn').addEventListener('click', () => {
-  state.lookupToken = '';
   $('#tokenLookupInput').value = '';
-  renderTokenLookupResult();
+  lookupToken('');
 });
 
 // ---------- Bulk Order / Full Hotel Booking ----------
@@ -872,6 +990,8 @@ function setBulkMode(mode) {
   if (isHotel) {
     $('#bulkPackage').value = 'full_dining';
     if (Number($('#bulkQuantity').value) < 25) $('#bulkQuantity').value = '50';
+  } else {
+    $('#bulkPackage').value = 'sweets_classic';
   }
   updateBulkEstimate();
 }
@@ -896,12 +1016,28 @@ async function renderBulkList() {
   const empty = $('#bulkEmptyState');
   list.replaceChildren();
 
-  await fetchBulkBookings();
+  if (!state.currentUser || !state.currentUser.emailVerified) {
+    empty.textContent = 'Sign in with a verified account to submit and view bulk order or full hotel enquiries.';
+    empty.hidden = false;
+    return;
+  }
+
+  try {
+    await fetchBulkBookings();
+  } catch {
+    empty.textContent = 'Could not load enquiries right now.';
+    empty.hidden = false;
+    return;
+  }
+
   if (!state.bulkBookings.length) {
+    empty.textContent = 'No bulk order or full hotel enquiries submitted yet.';
     empty.hidden = false;
     return;
   }
   empty.hidden = true;
+  const admin = isUserAdmin();
+
   for (const item of state.bulkBookings) {
     const card = document.createElement('article');
     card.className = 'booking';
@@ -911,22 +1047,27 @@ async function renderBulkList() {
     const head = document.createElement('div');
     head.className = 'booking-head';
     const title = document.createElement('h3');
-    title.textContent = `${item.booking_type === 'full_hotel' ? 'Full Hotel Booking' : 'Bulk Order'} · ${item.contact_name}`;
+    title.textContent = `${item.bookingType === 'full_hotel' ? 'Full Hotel Booking' : 'Bulk Order'} · ${item.contactName}`;
     const tag = document.createElement('span');
     tag.className = 'token-tag';
-    tag.textContent = `Token: ${item.enquiry_token}`;
+    tag.textContent = `Token: ${item.enquiryToken}`;
     head.append(title, tag);
     detail.append(head);
 
     const summary = document.createElement('p');
-    summary.textContent = `${displayDate(item.event_date)} · ${item.event_time_range} · Qty: ${item.quantity}`;
+    summary.textContent = `${displayDate(item.eventDate)} · ${item.eventTimeRange} · Qty: ${item.quantity}`;
     detail.append(summary);
 
     const est = document.createElement('p');
     est.className = 'payment-line';
-    est.textContent = `Estimated Total: ${formatINR(item.estimated_total)} · Suggested 20% Advance: ${formatINR(item.suggested_advance)}`;
+    est.textContent = `Estimated Total: ${formatINR(item.estimatedTotal)} · Suggested 20% Advance: ${formatINR(item.suggestedAdvance)}`;
     detail.append(est);
 
+    if (admin && item.contactPhone) {
+      const contact = document.createElement('p');
+      contact.textContent = `Phone: ${item.contactPhone}`;
+      detail.append(contact);
+    }
     if (item.notes) {
       const notes = document.createElement('p');
       notes.textContent = `Notes: ${item.notes}`;
@@ -935,10 +1076,25 @@ async function renderBulkList() {
 
     const actions = document.createElement('div');
     actions.className = 'booking-actions';
-    const badge = document.createElement('span');
-    badge.className = `badge ${item.status || 'pending'}`;
-    badge.textContent = item.status || 'pending';
-    actions.append(badge);
+    if (admin) {
+      const status = document.createElement('select');
+      status.className = 'status-select';
+      status.setAttribute('aria-label', `Update status for ${item.contactName}'s enquiry`);
+      for (const value of ['pending', 'reviewed', 'confirmed', 'cancelled']) {
+        const opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = value;
+        opt.selected = item.status === value;
+        status.append(opt);
+      }
+      status.addEventListener('change', () => updateBulkStatus(item, status.value, status));
+      actions.append(status);
+    } else {
+      const badge = document.createElement('span');
+      badge.className = `badge ${item.status || 'pending'}`;
+      badge.textContent = item.status || 'pending';
+      actions.append(badge);
+    }
 
     card.append(detail, actions);
     list.append(card);
@@ -952,69 +1108,77 @@ $('#bulkQuantity').addEventListener('input', updateBulkEstimate);
 
 $('#bulkForm').addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (!state.db || !state.currentUser?.emailVerified) {
+    showMessage('Please sign in with a verified account (e.g. Google) to submit a bulk or full hotel enquiry.', 'error');
+    window.location.hash = '#account';
+    return;
+  }
+
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
+  const contactName = String(data.contactName || '').trim().slice(0, 100);
+  const contactPhone = String(data.contactPhone || '').trim().slice(0, 30);
+  if (!contactName || contactPhone.length < 6) {
+    showMessage('Please enter your contact name and a valid phone number.', 'error');
+    return;
+  }
+
   const est = estimateBulkOrderTotal({
     bookingType: data.bookingType,
     quantity: data.quantity,
     packageId: data.packageId
   });
-  const existingTokens = state.bulkBookings.map((b) => b.enquiry_token).filter(Boolean);
+  const existingTokens = state.bulkBookings.map((b) => b.enquiryToken).filter(Boolean);
   const enquiryToken = generateToken('BLK', data.eventDate, existingTokens);
+  const bookingRef = doc(collection(state.db, 'bulkBookings'));
+  const nowTs = serverTimestamp();
 
   const entry = {
-    id: `bulk-${Date.now()}`,
-    user_id: state.currentUser?.id || null,
-    enquiry_token: enquiryToken,
-    booking_type: data.bookingType,
-    contact_name: data.contactName.trim(),
-    contact_phone: data.contactPhone.trim(),
-    contact_email: data.contactEmail.trim() || null,
-    event_date: data.eventDate,
-    event_time_range: data.eventTimeRange,
-    package_id: data.packageId,
-    quantity: est.quantity,
-    estimated_total: est.estimatedTotal,
-    suggested_advance: est.suggestedAdvance,
-    notes: `${data.occasion}${data.notes.trim() ? ` — ${data.notes.trim()}` : ''}`,
+    userId: state.currentUser.uid,
+    enquiryToken,
+    bookingType: data.bookingType,
+    contactName,
+    contactPhone,
+    contactEmail: String(data.contactEmail || '').trim().slice(0, 200),
+    eventDate: data.eventDate,
+    eventTimeRange: String(data.eventTimeRange || '').slice(0, 50),
+    packageId: data.packageId,
+    quantity: Math.min(1000, Math.max(1, est.quantity)),
+    estimatedTotal: est.estimatedTotal,
+    suggestedAdvance: est.suggestedAdvance,
+    notes: `${data.occasion}${String(data.notes || '').trim() ? ` — ${String(data.notes).trim()}` : ''}`.slice(0, 900),
     status: 'pending',
-    created_at: new Date().toISOString()
+    createdAt: nowTs,
+    updatedAt: nowTs
   };
 
-  if (!client || state.bulkTableMissing) {
-    const next = [entry, ...loadLocalBulkBookings()];
-    writeStorage(STORAGE_KEYS.bulk, next);
-  } else {
-    const payload = { ...entry };
-    delete payload.id;
-    const { error } = await client.from('bulk_bookings').insert(payload);
-    if (error) {
-      state.bulkTableMissing = true;
-      const next = [entry, ...loadLocalBulkBookings()];
-      writeStorage(STORAGE_KEYS.bulk, next);
-    }
+  try {
+    await setDoc(bookingRef, entry);
+  } catch (error) {
+    showMessage('Could not submit enquiry. Please try again.', 'error');
+    handleFirestoreError(error, OperationType.CREATE, `bulkBookings/${bookingRef.id}`);
   }
 
   openPassModal({
     eyebrow: 'Enquiry Received',
-    title: entry.booking_type === 'full_hotel' ? 'Full Hotel Request Logged' : 'Bulk Order Logged',
+    title: entry.bookingType === 'full_hotel' ? 'Full Hotel Request Logged' : 'Bulk Order Logged',
     tokenLabel: 'Enquiry Token No.',
     token: enquiryToken,
     metaLines: [
-      `Date & Time: ${displayDate(entry.event_date)} · ${entry.event_time_range}`,
+      `Date & Time: ${displayDate(entry.eventDate)} · ${entry.eventTimeRange}`,
       `Package: ${est.packageLabel}`,
-      `Quantity: ${est.quantity} ${est.unitLabel}`,
-      `Estimated Total: ${formatINR(est.estimatedTotal)}`,
-      `Suggested 20% Advance: ${formatINR(est.suggestedAdvance)}`
+      `Quantity: ${entry.quantity} ${est.unitLabel}`,
+      `Estimated Total: ${formatINR(entry.estimatedTotal)}`,
+      `Suggested 20% Advance: ${formatINR(entry.suggestedAdvance)}`
     ],
-    message: `Thank you, ${entry.contact_name}. Our team at Choudhary Sweets will call ${entry.contact_phone} to confirm your final quote.`
+    message: `Thank you, ${entry.contactName}. Our team at Choudhary Sweets will call ${entry.contactPhone} to confirm your final quote.`
   });
 
   form.reset();
   $('#bulkDate').min = localDateString();
   $('#bulkDate').value = localDateString();
-  $('#bulkQuantity').value = entry.booking_type === 'full_hotel' ? '50' : '10';
-  setBulkMode(entry.booking_type);
+  $('#bulkQuantity').value = entry.bookingType === 'full_hotel' ? '50' : '10';
+  setBulkMode(entry.bookingType);
   await renderBulkList();
 });
 
@@ -1034,8 +1198,123 @@ $('#copyTokenBtn').addEventListener('click', async () => {
   }
 });
 
+// ---------- HP & Sweets Menu ----------
+let menuFiltersBuilt = false;
+function buildMenuFilters() {
+  const filters = $('#menuFilters');
+  if (!filters || menuFiltersBuilt) return;
+  filters.replaceChildren();
+  for (const cat of MENU_CATEGORIES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `mode-tab${cat.id === state.activeMenuCategory ? ' active' : ''}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(cat.id === state.activeMenuCategory));
+    btn.dataset.menuCategory = cat.id;
+    btn.textContent = cat.label;
+    btn.addEventListener('click', () => {
+      state.activeMenuCategory = cat.id;
+      for (const tab of $$('#menuFilters .mode-tab')) {
+        const active = tab.dataset.menuCategory === cat.id;
+        tab.classList.toggle('active', active);
+        tab.setAttribute('aria-selected', String(active));
+      }
+      renderMenu();
+    });
+    filters.append(btn);
+  }
+  menuFiltersBuilt = true;
+}
+
+function renderMenu() {
+  const grid = $('#menuGrid');
+  const countEl = $('#menuCount');
+  if (!grid) return;
+  buildMenuFilters();
+
+  const items = filterMenuItems(state.activeMenuCategory);
+  if (countEl) {
+    countEl.textContent = `${items.length} pure-veg dish${items.length === 1 ? '' : 'es'}`;
+  }
+
+  grid.replaceChildren();
+  const categoriesToShow =
+    state.activeMenuCategory === 'all'
+      ? MENU_CATEGORIES.filter((c) => c.id !== 'all')
+      : MENU_CATEGORIES.filter((c) => c.id === state.activeMenuCategory);
+
+  for (const cat of categoriesToShow) {
+    const groupItems = items.filter((item) => item.category === cat.id);
+    if (!groupItems.length) continue;
+
+    const section = document.createElement('section');
+    section.className = 'menu-group';
+
+    const head = document.createElement('div');
+    head.className = 'menu-group-head';
+    const title = document.createElement('h2');
+    title.textContent = cat.label;
+    const sub = document.createElement('span');
+    sub.textContent = `${groupItems.length} item${groupItems.length === 1 ? '' : 's'}`;
+    head.append(title, sub);
+
+    const cards = document.createElement('div');
+    cards.className = 'menu-grid';
+
+    for (const item of groupItems) {
+      const card = document.createElement('article');
+      card.className = 'menu-card';
+
+      const top = document.createElement('div');
+      top.className = 'menu-card-top';
+
+      const nameRow = document.createElement('div');
+      nameRow.className = 'menu-name-row';
+
+      if (item.veg) {
+        const veg = document.createElement('span');
+        veg.className = 'veg-mark';
+        veg.setAttribute('aria-label', 'Vegetarian');
+        veg.title = 'Pure Vegetarian';
+        nameRow.append(veg);
+      }
+
+      const name = document.createElement('h3');
+      name.textContent = item.name;
+      nameRow.append(name);
+
+      if (item.popular) {
+        const pop = document.createElement('span');
+        pop.className = 'menu-popular';
+        pop.textContent = 'Popular';
+        nameRow.append(pop);
+      }
+
+      const price = document.createElement('span');
+      price.className = 'menu-price';
+      price.textContent = formatINR(item.price);
+
+      top.append(nameRow, price);
+
+      const serving = document.createElement('p');
+      serving.className = 'menu-serving';
+      serving.textContent = item.serving;
+
+      const desc = document.createElement('p');
+      desc.className = 'menu-desc';
+      desc.textContent = item.description;
+
+      card.append(top, serving, desc);
+      cards.append(card);
+    }
+
+    section.append(head, cards);
+    grid.append(section);
+  }
+}
+
 // ---------- Boot ----------
-function init() {
+async function init() {
   const today = localDateString();
   $('#date').min = today;
   $('#date').value = today;
@@ -1043,67 +1322,25 @@ function init() {
   $('#bulkDate').value = today;
 
   updateBulkEstimate();
-  if (!client || window.location.hash === '#bulk-booking') {
-    renderBulkList();
-  }
+  renderMenu();
   window.addEventListener('hashchange', applyRoute);
   applyRoute();
 
-  if (!client) {
-    $('#setupNotice').hidden = false;
-    $('#demoQuickLogin').hidden = false;
-    const savedId = readStorage(STORAGE_KEYS.session, null);
-    if (savedId) {
-      const user = loadLocalUsers().find((u) => u.id === savedId);
-      if (user) {
-        applySession(
-          { id: user.id, email: user.email, full_name: user.full_name },
-          { full_name: user.full_name, role: user.role }
-        );
-        return;
-      }
-    }
-    applySession(null, null);
-    return;
-  }
+  try {
+    const fb = await initFirebase();
+    state.auth = fb.auth;
+    state.db = fb.db;
+    state.googleProvider = fb.googleProvider;
+    state.firebaseReady = true;
 
-  client.auth.onAuthStateChange((_event, session) => {
-    queueMicrotask(async () => {
-      if (!session?.user) {
-        applySession(null, null);
-        return;
-      }
-      try {
-        const { data: profile } = await client
-          .from('profiles')
-          .select('full_name, role')
-          .eq('id', session.user.id)
-          .single();
-        applySession(session.user, profile || { full_name: session.user.user_metadata?.full_name, role: 'customer' });
-      } catch {
-        applySession(session.user, { full_name: session.user.user_metadata?.full_name || 'Customer', role: 'customer' });
-      }
+    onAuthStateChanged(state.auth, (user) => {
+      applySession(user);
     });
-  });
-
-  client.auth.getSession().then(async ({ data, error }) => {
-    if (error) showMessage(error.message, 'error');
-    const session = data?.session || null;
-    if (!session?.user) {
-      applySession(null, null);
-      return;
-    }
-    try {
-      const { data: profile } = await client
-        .from('profiles')
-        .select('full_name, role')
-        .eq('id', session.user.id)
-        .single();
-      applySession(session.user, profile || { full_name: session.user.user_metadata?.full_name, role: 'customer' });
-    } catch {
-      applySession(session.user, { full_name: session.user.user_metadata?.full_name || 'Customer', role: 'customer' });
-    }
-  });
+  } catch (error) {
+    $('#setupNotice').hidden = false;
+    showMessage(`Firebase initialization failed: ${error.message}`, 'error');
+    console.error(error);
+  }
 }
 
 init();
