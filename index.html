@@ -3,127 +3,568 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Reserve a restaurant table with TableTime." />
-    <title>TableTime | Restaurant Reservations</title>
+    <meta name="description" content="Reserve a table at Choudhary Sweets, Baijnath (HP) with TableTime. Get an instant token number, assigned table time window, and ₹200 advance booking confirmation." />
+    <title>TableTime · Choudhary Sweets | Baijnath, HP</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <div id="gmpQuotaBanner" class="gmp-quota-banner" role="alert" hidden>
+      Google Maps Platform quota reached. If you are the app owner, visit
+      <a href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors" target="_blank" rel="noopener noreferrer">maps developer site</a>
+      for instructions to update your account.
+    </div>
+
     <header class="topbar">
-      <a class="brand" href="#home" aria-label="TableTime home">Table<span>Time</span></a>
+      <a class="brand" href="#home" aria-label="TableTime Choudhary Sweets home">
+        <span class="brand-main">Table<span>Time</span></span>
+        <span class="brand-sub">Choudhary Sweets · Baijnath</span>
+      </a>
       <nav aria-label="Main navigation">
-        <a href="#reserve">Reserve</a>
-        <a href="#reservations" id="bookingsNav">My bookings</a>
-        <a href="#about">About</a>
-        <a href="#account" id="accountNav">Sign in</a>
+        <a href="#reserve" data-nav="home">Reserve</a>
+        <a href="#reservations" data-nav="bookings">My bookings</a>
+        <a href="#bulk-booking" data-nav="bulk-booking">Bulk / Full Hotel</a>
+        <a href="#about" data-nav="about">About us</a>
+        <a href="#account" id="accountNav" data-nav="account">Sign in</a>
         <button id="logoutButton" class="nav-button" type="button" hidden>Log out</button>
       </nav>
     </header>
 
-    <main id="home">
-      <section class="hero">
-        <p class="eyebrow">Simple dining, thoughtfully planned</p>
-        <h1>Your table is<br /><em>waiting.</em></h1>
-        <p class="hero-copy">Create an account to request a table and keep your reservations together.</p>
-        <a class="button light" href="#reserve">Make a reservation</a>
-      </section>
-
+    <main>
       <div id="setupNotice" class="setup-notice" hidden>
-        <strong>One-time setup needed.</strong> Add your Supabase Project URL and public anon key in <code>config.js</code>, then run <code>supabase-setup.sql</code> in the Supabase SQL Editor. Follow the README for the steps.
+        <strong>Local Preview Mode:</strong> Supabase is not connected in this environment, so accounts, reservations, and bulk enquiries are saved locally in this browser. Add your public Supabase URL and anon key in <code>config.js</code> or environment variables (<code>SUPABASE_URL</code>, <code>SUPABASE_ANON_KEY</code>) to sync with your database.
       </div>
       <div id="appMessage" class="app-message" role="status" aria-live="polite" hidden></div>
 
-      <section class="content account-section" id="account">
-        <div class="section-heading">
-          <p class="eyebrow">Your TableTime account</p>
-          <h2 id="accountHeading">Sign in or create an account</h2>
-          <p id="accountIntro">Sign in to save reservations to your account. New here? Create an account using your name, email and password.</p>
-        </div>
-
-        <div id="signedOutPanel" class="account-grid">
-          <form id="loginForm" class="panel auth-form">
-            <h3>Welcome back</h3>
-            <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
-            <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
-            <button class="button" type="submit">Sign in</button>
-          </form>
-          <form id="signupForm" class="panel auth-form">
-            <h3>Create account</h3>
-            <label>Full name<input name="fullName" type="text" autocomplete="name" maxlength="100" required /></label>
-            <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
-            <label>Password <span>(at least 8 characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" required /></label>
-            <button class="button" type="submit">Create account</button>
-          </form>
-        </div>
-
-        <div id="signedInPanel" class="panel signed-in-panel" hidden>
-          <div><p class="eyebrow">Signed in as</p><h3 id="signedInName"></h3><p id="signedInEmail" class="muted"></p></div>
-          <span id="roleBadge" class="role-badge">Customer</span>
-        </div>
-      </section>
-
-      <section class="content" id="reserve">
-        <div class="section-heading">
-          <p class="eyebrow">Online reservation</p>
-          <h2>Find a table</h2>
-          <p>Choose a date, time and party size. Sign in first so your request is saved to your account.</p>
-        </div>
-        <form id="reservationForm" class="reservation-card" hidden>
-          <div class="form-grid">
-            <label>Full name<input id="customerName" name="customerName" type="text" maxlength="100" required /></label>
-            <label>Phone number<input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="e.g. 98765 43210" required /></label>
-            <label>Date<input id="date" name="date" type="date" required /></label>
-            <label>Time<select id="time" name="time" required><option value="">Select a time</option><option>12:00 PM</option><option>1:00 PM</option><option>2:00 PM</option><option>6:30 PM</option><option>7:30 PM</option><option>8:30 PM</option><option>9:30 PM</option></select></label>
-            <label>Guests<select id="guests" name="guests" required><option value="">Number of guests</option><option value="1">1 guest</option><option value="2">2 guests</option><option value="3">3 guests</option><option value="4">4 guests</option><option value="5">5 guests</option><option value="6">6 guests</option><option value="7">7+ guests</option></select></label>
-            <label>Seating preference<select id="preference" name="preference"><option>Any available table</option><option>Indoor seating</option><option>Outdoor seating</option><option>Window table</option></select></label>
+      <!-- HOME & RESERVATIONS VIEW -->
+      <div id="view-home" data-view="home">
+        <section class="hero" id="home">
+          <p class="eyebrow">Choudhary Sweets · Pandol Road, Baijnath (HP)</p>
+          <h1>Your table is<br /><em>waiting.</em></h1>
+          <p class="hero-copy">
+            Reserve a table near Baijnath Temple with a ₹200 advance payment. Receive your instant arrival Token No., assigned table number, and exact reserved dining time range.
+          </p>
+          <div class="hero-actions">
+            <a class="button light" href="#reserve">Reserve a table (₹200)</a>
+            <a class="button outline-light" href="#bulk-booking">Bulk order / Full hotel</a>
           </div>
-          <label>Special request <span>(optional)</span><textarea id="request" name="request" rows="3" maxlength="500" placeholder="Birthday celebration, wheelchair access, etc."></textarea></label>
-          <button class="button" type="submit">Request reservation</button>
-          <p class="form-note">Your request will be stored with your account. A restaurant team member must confirm availability.</p>
-        </form>
-        <div id="signinPrompt" class="empty-state">Please sign in or create an account before requesting a reservation.</div>
-      </section>
+          <div class="hero-highlights" aria-label="Key restaurant details">
+            <span>Open daily 8:00 AM – 8:30 PM</span>
+            <span>₹200 advance adjusted in bill</span>
+            <span>Instant Token No. &amp; table window</span>
+          </div>
+        </section>
 
-      <section class="content bookings" id="reservations">
-        <div class="section-heading row"><div><p class="eyebrow" id="bookingsEyebrow">Reservation history</p><h2 id="bookingsHeading">My bookings</h2></div><button id="refreshBookings" class="text-button" type="button" hidden>Refresh list</button></div>
-        <div id="emptyState" class="empty-state">Sign in to view your reservations.</div>
-        <div id="bookingList" class="booking-list" aria-live="polite"></div>
-      </section>
-
-      <section class="about-section" id="about">
-        <div class="content about-content">
+        <section class="content account-section" id="account">
           <div class="section-heading">
-            <p class="eyebrow">About our restaurant</p>
-            <h2>A warm table in the heart of Shimla</h2>
-            <p>TableTime is the online reservation service for Cedar &amp; Saffron, a contemporary Indian restaurant near The Ridge, Shimla. We bring together comforting Himalayan flavours, seasonal ingredients and friendly hospitality.</p>
+            <p class="eyebrow">Your TableTime account</p>
+            <h2 id="accountHeading">Sign in or create an account</h2>
+            <p id="accountIntro">Sign in to reserve a table, save your Token No. and ₹200 advance receipts, and manage bookings in one place.</p>
           </div>
-          <div class="about-grid">
+
+          <div id="demoQuickLogin" class="demo-bar" hidden>
+            <span>Quick preview access (local mode):</span>
+            <div class="demo-actions">
+              <button id="demoCustomerBtn" class="button secondary small" type="button">Try Customer Demo</button>
+              <button id="demoAdminBtn" class="button secondary small" type="button">Try Admin View</button>
+            </div>
+          </div>
+
+          <div id="signedOutPanel" class="account-grid">
+            <form id="loginForm" class="panel auth-form">
+              <h3>Welcome back</h3>
+              <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
+              <label>Password<input name="password" type="password" autocomplete="current-password" minlength="8" required /></label>
+              <button class="button" type="submit">Sign in</button>
+            </form>
+            <form id="signupForm" class="panel auth-form">
+              <h3>Create account</h3>
+              <label>Full name<input name="fullName" type="text" autocomplete="name" maxlength="100" required /></label>
+              <label>Email address<input name="email" type="email" autocomplete="email" required /></label>
+              <label><span>Password <em>(at least 8 characters)</em></span><input name="password" type="password" autocomplete="new-password" minlength="8" required /></label>
+              <button class="button" type="submit">Create account</button>
+            </form>
+          </div>
+
+          <div id="signedInPanel" class="panel signed-in-panel" hidden>
+            <div>
+              <p class="eyebrow">Signed in as</p>
+              <h3 id="signedInName"></h3>
+              <p id="signedInEmail" class="muted"></p>
+            </div>
+            <span id="roleBadge" class="role-badge">Customer</span>
+          </div>
+        </section>
+
+        <section class="content" id="reserve">
+          <div class="section-heading">
+            <p class="eyebrow">Advance table reservation</p>
+            <h2>Book a table at Choudhary Sweets</h2>
+            <p>Pick your date, arrival time, duration, and party size. Pay a ₹200 advance deposit (adjusted in your final bill) to lock your table number and receive your arrival Token No.</p>
+          </div>
+
+          <form id="reservationForm" class="reservation-card" hidden>
+            <div class="form-grid">
+              <label>Full name<input id="customerName" name="customerName" type="text" maxlength="100" required /></label>
+              <label>Phone number<input id="phone" name="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="e.g. +91 98163 29929" required /></label>
+              <label>Date<input id="date" name="date" type="date" required /></label>
+              <label>Arrival time
+                <select id="time" name="time" required>
+                  <option value="">Select a time</option>
+                  <option value="9:00 AM">9:00 AM</option>
+                  <option value="10:30 AM">10:30 AM</option>
+                  <option value="12:00 PM">12:00 PM</option>
+                  <option value="1:30 PM">1:30 PM</option>
+                  <option value="3:00 PM">3:00 PM</option>
+                  <option value="4:30 PM">4:30 PM</option>
+                  <option value="6:00 PM">6:00 PM</option>
+                  <option value="7:00 PM">7:00 PM</option>
+                </select>
+              </label>
+              <label>Reserved duration
+                <select id="duration" name="duration" required>
+                  <option value="60">1 hour</option>
+                  <option value="90" selected>1 hour 30 mins (Standard)</option>
+                  <option value="120">2 hours</option>
+                </select>
+              </label>
+              <label>Guests
+                <select id="guests" name="guests" required>
+                  <option value="">Number of guests</option>
+                  <option value="1">1 guest</option>
+                  <option value="2">2 guests</option>
+                  <option value="3">3 guests</option>
+                  <option value="4">4 guests</option>
+                  <option value="5">5 guests</option>
+                  <option value="6">6 guests</option>
+                  <option value="7">7+ guests</option>
+                </select>
+              </label>
+              <label class="span-2">Seating preference
+                <select id="preference" name="preference">
+                  <option value="Any available table">Any available table</option>
+                  <option value="Indoor seating">Indoor seating</option>
+                  <option value="Outdoor seating">Outdoor seating</option>
+                  <option value="Window table">Window table</option>
+                </select>
+              </label>
+            </div>
+
+            <label><span>Special request <em>(optional)</em></span>
+              <textarea id="request" name="request" rows="2" maxlength="500" placeholder="Birthday celebration, sweets parcel to keep ready, wheelchair access, etc."></textarea>
+            </label>
+
+            <div id="slotPreview" class="slot-preview" aria-live="polite">
+              <div class="slot-preview-header">
+                <span class="eyebrow">Live Table Allocation</span>
+                <span class="advance-chip">₹200 Advance</span>
+              </div>
+              <p id="slotPreviewMain" class="slot-preview-main">Select date, arrival time, and number of guests to preview your table number and reserved time window.</p>
+              <p id="slotPreviewSub" class="slot-preview-sub">Tables are allocated automatically based on party size, seating preference, and existing bookings.</p>
+            </div>
+
+            <fieldset class="payment-box">
+              <legend>Advance Reservation Payment — ₹200</legend>
+              <p class="payment-intro">
+                A <strong>₹200 advance</strong> confirms your table window and generates your unique <strong>Token No.</strong> The full ₹200 is adjusted against your bill when you dine at Choudhary Sweets.
+              </p>
+              <div class="form-grid payment-grid">
+                <label>Payment method
+                  <select id="paymentMethod" name="paymentMethod" required>
+                    <option value="UPI">UPI (GPay / PhonePe / Paytm)</option>
+                    <option value="Card">Debit / Credit Card</option>
+                    <option value="NetBanking">NetBanking</option>
+                  </select>
+                </label>
+                <label>Transaction / UPI Reference ID
+                  <input id="paymentRef" name="paymentRef" type="text" maxlength="64" placeholder="e.g. UTR4359128840" required />
+                </label>
+              </div>
+              <p class="payment-handle" id="paymentHint">UPI handle: <code>choudharysweets.baijnath@upi</code> · Enter your reference ID after sending ₹200 (demo payment mode: no real charge is made).</p>
+              <label class="checkbox-label">
+                <input id="paymentConfirm" name="paymentConfirm" type="checkbox" required />
+                <span>I confirm the ₹200 advance payment and agree to the <a href="#terms">Terms &amp; Conditions</a> and <a href="#privacy">Privacy Policy</a>.</span>
+              </label>
+            </fieldset>
+
+            <button class="button" type="submit" id="submitReservationBtn">Pay ₹200 &amp; Reserve Table</button>
+            <p class="form-note">Keep your Token No. ready when visiting Choudhary Sweets, Pandol Road, Baijnath (HP). A 15-minute grace period applies from the start of your reserved window.</p>
+          </form>
+
+          <div id="signinPrompt" class="empty-state">Please sign in or create an account above before requesting a table reservation.</div>
+        </section>
+
+        <section class="content bookings" id="reservations">
+          <div class="section-heading row">
+            <div>
+              <p class="eyebrow" id="bookingsEyebrow">Reservation history</p>
+              <h2 id="bookingsHeading">My bookings</h2>
+            </div>
+            <button id="refreshBookings" class="text-button" type="button" hidden>Refresh list</button>
+          </div>
+
+          <form id="tokenLookupForm" class="token-lookup" aria-label="Verify booking by Token number">
+            <label class="sr-only" for="tokenLookupInput">Token number</label>
+            <input id="tokenLookupInput" name="token" type="text" placeholder="Enter Token No. to verify (e.g. CS-1224-482)" maxlength="24" />
+            <button class="button secondary" type="submit">Find token</button>
+            <button id="clearLookupBtn" class="text-button" type="button" hidden>Clear</button>
+          </form>
+          <div id="tokenLookupResult" class="lookup-result" aria-live="polite" hidden></div>
+
+          <div id="emptyState" class="empty-state">Sign in to view your reservations.</div>
+          <div id="bookingList" class="booking-list" aria-live="polite"></div>
+        </section>
+
+        <section class="location-teaser">
+          <div class="content teaser-grid">
+            <div>
+              <p class="eyebrow">Visit us in Baijnath</p>
+              <h2>Choudhary Sweet's &amp; Fast Food</h2>
+              <p class="muted">Pandol Road, Mandher, Baijnath, Himachal Pradesh 176125 · Near Baijnath Temple, Kangra Valley.</p>
+              <p class="muted"><strong>Hours:</strong> Monday–Sunday, 8:00 AM – 8:30 PM · <strong>Phone:</strong> <a href="tel:+919816329929">+91 98163 29929</a></p>
+            </div>
+            <div class="teaser-actions">
+              <a class="button" href="#about">About us &amp; map</a>
+              <a class="button secondary" href="#bulk-booking">Bulk orders / Full hotel</a>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- BULK ORDER / FULL HOTEL BOOKING VIEW -->
+      <div id="view-bulk-booking" data-view="bulk-booking" hidden>
+        <section class="page-hero">
+          <div class="content">
+            <p class="eyebrow">Events &amp; large orders</p>
+            <h1>Bulk Orders &amp; Full Hotel Booking</h1>
+            <p class="hero-copy">Planning a wedding mithai order, temple group meal, birthday party, or private buyout of Choudhary Sweets in Baijnath? Send your requirements and get an instant Enquiry Token.</p>
+          </div>
+        </section>
+
+        <section class="content">
+          <div class="mode-tabs" role="tablist" aria-label="Booking category">
+            <button id="tabBulkOrder" class="mode-tab active" type="button" role="tab" aria-selected="true" data-bulk-type="bulk_order">
+              Bulk Sweets &amp; Catering
+            </button>
+            <button id="tabFullHotel" class="mode-tab" type="button" role="tab" aria-selected="false" data-bulk-type="full_hotel">
+              Full Hotel / Private Event
+            </button>
+          </div>
+
+          <div class="bulk-layout">
+            <form id="bulkForm" class="reservation-card">
+              <input type="hidden" id="bulkType" name="bookingType" value="bulk_order" />
+              <div class="form-grid">
+                <label>Contact name<input id="bulkName" name="contactName" type="text" maxlength="100" required /></label>
+                <label>Phone number<input id="bulkPhone" name="contactPhone" type="tel" maxlength="30" placeholder="e.g. +91 98163 29929" required /></label>
+                <label><span>Email address <em>(optional)</em></span><input id="bulkEmail" name="contactEmail" type="email" /></label>
+                <label>Event / pickup date<input id="bulkDate" name="eventDate" type="date" required /></label>
+                <label>Time range
+                  <select id="bulkTimeRange" name="eventTimeRange" required>
+                    <option value="8:00 AM – 12:00 PM">8:00 AM – 12:00 PM (Morning)</option>
+                    <option value="12:00 PM – 4:00 PM">12:00 PM – 4:00 PM (Lunch)</option>
+                    <option value="4:00 PM – 8:30 PM">4:00 PM – 8:30 PM (Evening)</option>
+                    <option value="8:00 AM – 8:30 PM (Full Day)">8:00 AM – 8:30 PM (Full Day)</option>
+                  </select>
+                </label>
+                <label>Occasion
+                  <select id="bulkOccasion" name="occasion" required>
+                    <option value="Wedding / Engagement">Wedding / Engagement</option>
+                    <option value="Festival Sweets Boxes">Festival Sweets Boxes</option>
+                    <option value="Birthday / Anniversary">Birthday / Anniversary</option>
+                    <option value="Temple / Pilgrim Group Visit">Temple / Pilgrim Group Visit</option>
+                    <option value="Corporate / College Gathering">Corporate / College Gathering</option>
+                  </select>
+                </label>
+                <label class="span-2">Package selection
+                  <select id="bulkPackage" name="packageId" required>
+                    <option value="sweets_classic">Classic Himachali Sweets Box — ₹520 / kg</option>
+                    <option value="sweets_premium">Festival Premium Assorted Mithai — ₹780 / kg</option>
+                    <option value="chaat_snacks">Samosa, Chaat &amp; Momos Party Pack — ₹180 / guest</option>
+                    <option value="full_dining">Full Dining + Sweets Buffet — ₹380 / guest</option>
+                  </select>
+                </label>
+                <label class="span-2">
+                  <span id="bulkQtyLabel">Quantity (kg)</span>
+                  <input id="bulkQuantity" name="quantity" type="number" min="1" max="1000" value="10" required />
+                </label>
+              </div>
+
+              <label><span>Order details / custom menu <em>(optional)</em></span>
+                <textarea id="bulkNotes" name="notes" rows="3" maxlength="800" placeholder="List preferred sweets (e.g., Ras Malai, Barfi, Gulab Jamun), gift box packaging, or seating setup notes."></textarea>
+              </label>
+
+              <button class="button" type="submit">Submit Bulk / Event Enquiry</button>
+              <p class="form-note">Our manager in Baijnath will confirm final pricing, menu customization, and advance deposit over phone.</p>
+            </form>
+
+            <aside class="panel estimate-card" id="bulkEstimate" aria-live="polite">
+              <p class="eyebrow">Indicative quote</p>
+              <h3 id="estimateTitle">Bulk Sweets &amp; Catering</h3>
+              <dl class="estimate-rows">
+                <div><dt>Package subtotal</dt><dd id="estSubtotal">₹5,200</dd></div>
+                <div id="estHallRow" hidden><dt>Exclusive hall charge</dt><dd id="estHall">₹15,000</dd></div>
+                <div class="estimate-total"><dt>Estimated total</dt><dd id="estTotal">₹5,200</dd></div>
+                <div><dt>Suggested 20% advance</dt><dd id="estAdvance">₹1,040</dd></div>
+              </dl>
+              <p class="muted estimate-note">Final quote is confirmed by Choudhary Sweets after reviewing date availability and exact menu items.</p>
+              <hr class="divider" />
+              <p class="eyebrow">Direct booking desk</p>
+              <p class="muted"><strong>Phone:</strong> <a href="tel:+919816329929">+91 98163 29929</a></p>
+              <p class="muted"><strong>Address:</strong> Pandol Road, Mandher, Baijnath, HP 176125</p>
+            </aside>
+          </div>
+
+          <section class="bulk-history">
+            <div class="section-heading">
+              <p class="eyebrow">Submitted requests</p>
+              <h2>Bulk &amp; Full Hotel Enquiries</h2>
+            </div>
+            <div id="bulkEmptyState" class="empty-state">No bulk order or full hotel enquiries submitted yet.</div>
+            <div id="bulkList" class="booking-list" aria-live="polite"></div>
+          </section>
+        </section>
+      </div>
+
+      <!-- ABOUT US VIEW -->
+      <div id="view-about" data-view="about" hidden>
+        <section class="page-hero">
+          <div class="content">
+            <p class="eyebrow">About Choudhary Sweets</p>
+            <h1>Hospitality, pure sweets &amp; community purpose in Baijnath</h1>
+            <p class="hero-copy">Located on Pandol Road near the historic Baijnath Temple, Choudhary Sweet's &amp; Fast Food welcomes local families, travelers, and pilgrims with freshly prepared sweets, snacks, and honest service.</p>
+          </div>
+        </section>
+
+        <section class="content">
+          <div class="section-heading">
+            <p class="eyebrow">Our purpose</p>
+            <h2>Why we built TableTime for Choudhary Sweets</h2>
+            <p>
+              During busy temple seasons, festivals, and family outings in Baijnath, finding a table quickly should never feel stressful. Our purpose is simple: serve wholesome, hygienic food made fresh every day while letting every guest reserve a specific table number and dining window in advance with a clear Token No.
+            </p>
+          </div>
+
+          <div class="pillars-grid">
             <article class="about-card">
-              <h3>Our dining experience</h3>
-              <p>Our dining room is designed for relaxed family meals, quiet lunches and special evening celebrations. Choose indoor seating, an outdoor table or a window table when you send your reservation request.</p>
-              <p>Reservations are reviewed by our restaurant team before they are confirmed, so every guest receives a thoughtful and comfortable experience.</p>
+              <h3>Fresh, Pure Ingredients</h3>
+              <p>From rich Ras Malai and traditional Himachali mithai to crisp samosas, momos, and chaat, every batch is prepared fresh daily with carefully sourced dairy and spices.</p>
             </article>
-            <address class="about-card contact-card">
-              <h3>Visit or contact us</h3>
-              <p><strong>Cedar &amp; Saffron</strong><br />Near The Ridge, Cart Road<br />Shimla, Himachal Pradesh 171001</p>
-              <p><a href="tel:+911775550188">+91 177 555 0188</a><br /><a href="mailto:info@cedarandsaffron.example">info@cedarandsaffron.example</a></p>
-              <p><strong>Opening hours</strong><br />Monday–Sunday: 12:00 PM–10:30 PM</p>
-              <p class="contact-note">Contact details are included for this academic project demonstration.</p>
-            </address>
+            <article class="about-card">
+              <h3>Respect for Your Time</h3>
+              <p>Online table reservation with a ₹200 advance guarantees your assigned table number for your exact paid time range, eliminating guesswork and long queues.</p>
+            </article>
+            <article class="about-card">
+              <h3>Clean &amp; Family-Friendly</h3>
+              <p>We maintain a welcoming dining space designed for multi-generational families, groups of pilgrims, students, and visitors exploring Kangra Valley.</p>
+            </article>
+            <article class="about-card">
+              <h3>Serving Local Celebrations</h3>
+              <p>Whether it is 10 kg of festival sweets boxes or booking the full dining space for a private celebration, our team supports local gatherings with care.</p>
+            </article>
           </div>
-        </div>
-      </section>
+
+          <div class="map-contact-grid">
+            <address class="about-card contact-card">
+              <p class="eyebrow">Find &amp; contact us</p>
+              <h3>Choudhary Sweet's &amp; Fast Food</h3>
+              <p>
+                <strong>Full Address</strong><br />
+                Pandol Road, Mandher<br />
+                Baijnath, Himachal Pradesh 176125<br />
+                <span class="muted">Near Baijnath Temple, Kangra Valley</span>
+              </p>
+              <p>
+                <strong>Contact Details</strong><br />
+                Phone: <a href="tel:+919816329929">+91 98163 29929</a><br />
+                Email: <a href="mailto:info@choudharysweets.example">info@choudharysweets.example</a>
+              </p>
+              <p>
+                <strong>Opening Hours</strong><br />
+                Monday–Sunday: 8:00 AM – 8:30 PM
+              </p>
+              <div class="contact-actions">
+                <a class="button" href="https://www.google.com/maps/search/?api=1&amp;query=Choudhary+Sweets+and+Fast+Food,+Pandol+Road,+Mandher,+Baijnath,+Himachal+Pradesh+176125" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
+                <a class="button secondary" href="#reserve">Reserve a table</a>
+              </div>
+              <p class="contact-note">Email address shown is a placeholder contact address; please call the listed phone number for urgent bookings.</p>
+            </address>
+
+            <div class="map-card">
+              <div id="mapContainer" class="map-container" aria-label="Map location of Choudhary Sweets in Baijnath, Himachal Pradesh"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- TERMS & CONDITIONS VIEW -->
+      <div id="view-terms" data-view="terms" hidden>
+        <section class="page-hero compact-hero">
+          <div class="content">
+            <p class="eyebrow">Legal</p>
+            <h1>Terms &amp; Conditions</h1>
+            <p class="hero-copy">Last updated: December 24, 2026 · TableTime reservation service for Choudhary Sweet's &amp; Fast Food, Baijnath (HP).</p>
+          </div>
+        </section>
+
+        <section class="content legal-content">
+          <article class="panel legal-card">
+            <h2>1. Acceptance of Terms</h2>
+            <p>By creating an account, paying an advance reservation deposit, submitting a bulk order enquiry, or visiting Choudhary Sweet's &amp; Fast Food using TableTime, you agree to these Terms &amp; Conditions.</p>
+
+            <h2>2. Table Reservations &amp; Token Number</h2>
+            <p>Every confirmed table reservation generates a unique Token No. (for example, <code>CS-1224-482</code>). Guests must present this Token No. along with their contact name or phone number to our team upon arrival so we can verify your table allocation.</p>
+
+            <h2>3. ₹200 Advance Reservation Payment</h2>
+            <p>A ₹200 advance payment is required to hold a specific table number for your chosen dining window. The full ₹200 advance is adjusted against your final dining bill during that visit. In preview/demo mode without a connected payment gateway, no real funds are debited; live deployments require verified gateway settlement.</p>
+
+            <h2>4. Reserved Table Time Range &amp; Grace Period</h2>
+            <p>Your assigned table number is reserved strictly for the time range stated on your confirmation pass (for example, 6:00 PM – 7:30 PM). We hold your table for a 15-minute grace period after the slot start time. Please inform us by phone at <a href="tel:+919816329929">+91 98163 29929</a> if you expect a delay.</p>
+
+            <h2>5. Cancellations, Rescheduling &amp; Refunds</h2>
+            <ul>
+              <li>Cancellations or rescheduling requests made at least 2 hours before your reserved time slot are eligible for a full adjustment or refund of the ₹200 advance.</li>
+              <li>No-shows beyond the 15-minute grace period without prior notice may result in release of the reserved table and forfeiture of the advance deposit.</li>
+              <li>Final cancellation decisions and refund timelines are managed directly by Choudhary Sweets staff.</li>
+            </ul>
+
+            <h2>6. Bulk Orders &amp; Full Hotel Bookings</h2>
+            <p>Enquiries submitted through the Bulk Orders / Full Hotel page provide indicative pricing only. A booking becomes confirmed once Choudhary Sweets reviews availability, agrees on final menu quantities, and receives the agreed event advance deposit.</p>
+
+            <h2>7. Seating Allocation &amp; Conduct</h2>
+            <p>We strive to honor your chosen seating preference (Indoor, Outdoor, or Window). When a preferred area is fully booked, the system allocates the next best available table and displays it clearly before payment. Guests are expected to respect dining room etiquette and fellow patrons.</p>
+
+            <h2>8. Google Maps Platform Terms</h2>
+            <p>This website integrates Google Maps features to display the location of Choudhary Sweets in Baijnath, Himachal Pradesh. By using the embedded map features, you agree to be bound by the <a href="https://maps.google.com/help/terms_maps/?utm_campaign=gmp_mcp_codeassist_v1_aistudio" target="_blank" rel="noopener noreferrer">Google Maps / Google Earth Additional Terms of Service</a> and the <a href="https://cloud.google.com/maps-platform/terms?utm_campaign=gmp_mcp_codeassist_v1_aistudio" target="_blank" rel="noopener noreferrer">Google Maps Platform Terms of Service</a>.</p>
+
+            <h2>9. Contact Us</h2>
+            <p>For questions about these Terms &amp; Conditions, please contact Choudhary Sweet's &amp; Fast Food, Pandol Road, Mandher, Baijnath, Himachal Pradesh 176125, or call <a href="tel:+919816329929">+91 98163 29929</a>.</p>
+          </article>
+        </section>
+      </div>
+
+      <!-- PRIVACY POLICY VIEW -->
+      <div id="view-privacy" data-view="privacy" hidden>
+        <section class="page-hero compact-hero">
+          <div class="content">
+            <p class="eyebrow">Legal</p>
+            <h1>Privacy Policy</h1>
+            <p class="hero-copy">Last updated: December 24, 2026 · How TableTime and Choudhary Sweets collect, use, and protect your information.</p>
+          </div>
+        </section>
+
+        <section class="content legal-content">
+          <article class="panel legal-card">
+            <h2>1. Information We Collect</h2>
+            <p>When you use TableTime, we may collect your full name, email address, phone number, reservation date/time preferences, guest count, special requests, Token No., payment method label, and transaction/UTR reference ID. For bulk orders and full hotel enquiries, we also collect event details and menu notes.</p>
+
+            <h2>2. How We Use Your Information</h2>
+            <ul>
+              <li>To assign a table number, reserved time range, and arrival Token No.</li>
+              <li>To verify your ₹200 advance payment reference and adjust it in your final bill.</li>
+              <li>To contact you regarding booking updates, table delays, or bulk order quotes.</li>
+              <li>To allow authorized restaurant administrators to manage reservation status.</li>
+            </ul>
+
+            <h2>3. Token Lookup &amp; Reservation Privacy</h2>
+            <p>Anyone entering a valid Token No. in the verification bar can check booking summary details (first name/customer name, table number, time range, advance status, and status). Please keep your Token No. private until you arrive at the restaurant.</p>
+
+            <h2>4. Payment Information</h2>
+            <p>TableTime does <strong>not</strong> store raw debit/credit card numbers, CVV codes, UPI PINs, or bank passwords. Only the payment method label (UPI, Card, or NetBanking), the ₹200 advance amount, timestamp, and transaction reference ID are recorded.</p>
+
+            <h2>5. Browser Storage &amp; Third-Party Services</h2>
+            <p>When running in local preview mode, bookings and demo sessions are stored in your browser's <code>localStorage</code> so you can return to them across page reloads. When connected to external services, the app relies on:</p>
+            <ul>
+              <li><strong>Supabase</strong> for account authentication and database storage with Row Level Security.</li>
+              <li><strong>Google Maps Platform</strong> to display the restaurant map and directions. Google's collection and use of data are governed by the <a href="https://policies.google.com/privacy?utm_campaign=gmp_mcp_codeassist_v1_aistudio" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.</li>
+            </ul>
+
+            <h2>6. Data Protection &amp; Your Rights</h2>
+            <p>Customer accounts can only access their own reservation records; administrator access is restricted by role policies. You may request access to, correction of, or deletion of your reservation records by contacting Choudhary Sweets directly.</p>
+
+            <h2>7. Contact for Privacy Requests</h2>
+            <p>Choudhary Sweet's &amp; Fast Food · Pandol Road, Mandher, Baijnath, Himachal Pradesh 176125 · Phone: <a href="tel:+919816329929">+91 98163 29929</a>.</p>
+          </article>
+        </section>
+      </div>
     </main>
 
+    <!-- CONFIRMATION PASS MODAL -->
     <div id="successModal" class="modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="successTitle">
-      <div class="modal-card"><div class="success-icon">✓</div><p class="eyebrow">Request received</p><h2 id="successTitle">Thank you</h2><p id="confirmationText"></p><button id="closeModal" class="button" type="button">Done</button></div>
+      <div class="modal-card">
+        <div class="success-icon" aria-hidden="true">✓</div>
+        <p class="eyebrow" id="modalEyebrow">Reservation confirmed</p>
+        <h2 id="successTitle">Your pass is ready</h2>
+        <div class="token-display">
+          <span class="token-label" id="modalTokenLabel">Arrival Token No.</span>
+          <strong id="modalTokenValue">CS-0000-000</strong>
+          <button id="copyTokenBtn" class="text-button" type="button">Copy Token No.</button>
+        </div>
+        <div id="modalMeta" class="modal-meta"></div>
+        <p id="confirmationText"></p>
+        <button id="closeModal" class="button" type="button">Done</button>
+      </div>
     </div>
 
-    <footer>TableTime Restaurant Reservation System · ICWD Project</footer>
+    <!-- FULL FOOTER -->
+    <footer class="site-footer">
+      <div class="footer-grid">
+        <div class="footer-col footer-brand">
+          <a class="brand footer-logo" href="#home">Table<span>Time</span></a>
+          <p>Online table reservations, arrival tokens, ₹200 advance booking, bulk sweets orders, and private event bookings for Choudhary Sweet's &amp; Fast Food in Baijnath, Himachal Pradesh.</p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Explore</h3>
+          <ul>
+            <li><a href="#home">Home</a></li>
+            <li><a href="#reserve">Reserve a Table</a></li>
+            <li><a href="#reservations">My Bookings &amp; Token Lookup</a></li>
+            <li><a href="#bulk-booking">Bulk Orders / Full Hotel</a></li>
+            <li><a href="#about">About Us &amp; Map</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Policies &amp; Help</h3>
+          <ul>
+            <li><a href="#terms">Terms &amp; Conditions</a></li>
+            <li><a href="#privacy">Privacy Policy</a></li>
+            <li><a href="#terms">₹200 Advance &amp; Refund Policy</a></li>
+            <li><a href="#reservations">Verify a Token No.</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Visit &amp; Contact</h3>
+          <address class="footer-address">
+            <strong>Choudhary Sweet's &amp; Fast Food</strong><br />
+            Pandol Road, Mandher<br />
+            Baijnath, Himachal Pradesh 176125<br />
+            Near Baijnath Temple
+          </address>
+          <p class="footer-contact">
+            <a href="tel:+919816329929">+91 98163 29929</a><br />
+            Daily: 8:00 AM – 8:30 PM
+          </p>
+          <a class="footer-map-link" href="https://www.google.com/maps/search/?api=1&amp;query=Choudhary+Sweets+and+Fast+Food,+Pandol+Road,+Mandher,+Baijnath,+Himachal+Pradesh+176125" target="_blank" rel="noopener noreferrer">Open in Google Maps →</a>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <p>© 2026 Choudhary Sweets · TableTime Reservation System · Baijnath, HP</p>
+        <div class="footer-legal-links">
+          <a href="#terms">Terms &amp; Conditions</a>
+          <span aria-hidden="true">·</span>
+          <a href="#privacy">Privacy Policy</a>
+        </div>
+      </div>
+    </footer>
+
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="config.js"></script>
-    <script src="app.js"></script>
+    <script type="module" src="app.js"></script>
   </body>
 </html>
