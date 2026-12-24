@@ -1,0 +1,5 @@
+{
+  "name": "TableTime",
+  "description": "Reserve a restaurant table with TableTime.",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,49 @@
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const port = Number(process.env.PORT) || 3000;
+const host = '0.0.0.0';
+
+const publicFiles = new Set(['/index.html', '/styles.css', '/app.js', '/config.js']);
+
+app.get('/config.js', (_req, res) => {
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
+  if (supabaseUrl && supabaseAnonKey) {
+    res.type('application/javascript');
+    res.send(
+      `window.TABLETIME_CONFIG = ${JSON.stringify({ supabaseUrl, supabaseAnonKey })};\n`
+    );
+    return;
+  }
+  res.sendFile(path.join(__dirname, 'config.js'));
+});
+
+app.use((req, res, next) => {
+  if (req.method === 'GET' && publicFiles.has(req.path)) {
+    res.sendFile(path.join(__dirname, req.path.slice(1)));
+    return;
+  }
+  next();
+});
+
+app.get('/', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+app.use((req, res) => {
+  if (req.method === 'GET' && !path.extname(req.path)) {
+    res.sendFile(path.join(__dirname, 'index.html'));
+    return;
+  }
+  res.status(404).end();
+});
+
+app.listen(port, host, () => {
+  console.log(`TableTime running at http://${host}:${port}`);
+});
